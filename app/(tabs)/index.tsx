@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import {
   FlatList,
   Pressable,
   RefreshControl,
   StyleSheet,
+  Switch,
   Text,
   View,
 } from "react-native";
@@ -11,187 +12,128 @@ import { StatusBar } from "expo-status-bar";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 
 import { ScreenContainer } from "@/components/screen-container";
+import {
+  ALERT_TYPES,
+  DEFAULT_SETTINGS,
+  DEMO_DATA_NOTICE,
+  INDIA_MARKET_STATUS_NOTE,
+  formatIndianNumber,
+  getChartSeries,
+  getMarketStatusLabel,
+  getMockMarketSnapshot,
+  getOptionHighlights,
+  getSignalLabel,
+  getTrendColor,
+  type AlertType,
+  type LocalSettings,
+  type MarketSnapshot,
+  type MarketSymbol,
+} from "@/shared/market";
 
-type Direction = "BULLISH" | "BEARISH";
-type TabKey = "overview" | "watchlist" | "alerts";
+type SectionKey = "home" | "chart" | "options" | "signals" | "settings";
+type ChartMetric = "price" | "volume" | "vwap" | "ema20" | "ema50" | "rsi" | "macd";
 
-type MarketSnapshot = {
-  symbol: string;
-  name: string;
-  price: string;
-  change: string;
-  changePercent: string;
-  direction: Direction;
-  support: string[];
-  resistance: string[];
-  signal: string;
-  stopLoss: string;
-  targetOne: string;
-  targetTwo: string;
-  confidence: string;
-  breadth: string;
+const COLORS = {
+  background: "#081116",
+  surface: "#101C23",
+  surfaceRaised: "#15262E",
+  border: "#263A43",
+  cyan: "#35D6E8",
+  green: "#42D58D",
+  amber: "#F5B942",
+  red: "#FF6F78",
+  text: "#F4F8FA",
+  muted: "#8DA4AE",
+  blue: "#729BFF",
 };
 
-const MARKET_SNAPSHOTS: MarketSnapshot[] = [
-  {
-    symbol: "NIFTY 50",
-    name: "National Stock Exchange",
-    price: "24,032.50",
-    change: "+118.35",
-    changePercent: "+0.49%",
-    direction: "BULLISH",
-    support: ["23,900", "23,850"],
-    resistance: ["24,050", "24,100"],
-    signal: "BUY ABOVE 24,050",
-    stopLoss: "23,980",
-    targetOne: "24,100",
-    targetTwo: "24,180",
-    confidence: "82%",
-    breadth: "34 / 16",
-  },
-  {
-    symbol: "BANK NIFTY",
-    name: "Financial Services Index",
-    price: "51,842.10",
-    change: "+284.60",
-    changePercent: "+0.55%",
-    direction: "BULLISH",
-    support: ["51,520", "51,300"],
-    resistance: ["52,000", "52,280"],
-    signal: "BUY ABOVE 52,000",
-    stopLoss: "51,720",
-    targetOne: "52,280",
-    targetTwo: "52,520",
-    confidence: "76%",
-    breadth: "9 / 3",
-  },
-  {
-    symbol: "SENSEX",
-    name: "BSE Benchmark Index",
-    price: "79,214.60",
-    change: "-42.15",
-    changePercent: "-0.05%",
-    direction: "BEARISH",
-    support: ["78,950", "78,720"],
-    resistance: ["79,480", "79,760"],
-    signal: "SELL BELOW 78,950",
-    stopLoss: "79,280",
-    targetOne: "78,720",
-    targetTwo: "78,450",
-    confidence: "68%",
-    breadth: "20 / 28",
-  },
+const NAV_ITEMS: { key: SectionKey; label: string; icon: keyof typeof MaterialIcons.glyphMap }[] = [
+  { key: "home", label: "Home", icon: "space-dashboard" },
+  { key: "chart", label: "Chart", icon: "show-chart" },
+  { key: "options", label: "Options", icon: "table-chart" },
+  { key: "signals", label: "Signals", icon: "auto-graph" },
+  { key: "settings", label: "Settings", icon: "tune" },
 ];
 
-const NAV_ITEMS: { key: TabKey; label: string; icon: keyof typeof MaterialIcons.glyphMap }[] = [
-  { key: "overview", label: "Overview", icon: "space-dashboard" },
-  { key: "watchlist", label: "Watchlist", icon: "star-border" },
-  { key: "alerts", label: "Alerts", icon: "notifications-none" },
+const SYMBOLS: MarketSymbol[] = ["NIFTY 50", "BANK NIFTY"];
+const CHART_METRICS: { key: ChartMetric; label: string }[] = [
+  { key: "price", label: "Price" },
+  { key: "volume", label: "Volume" },
+  { key: "vwap", label: "VWAP" },
+  { key: "ema20", label: "EMA 20" },
+  { key: "ema50", label: "EMA 50" },
+  { key: "rsi", label: "RSI" },
+  { key: "macd", label: "MACD" },
 ];
-
-function formatUpdated(timestamp: number) {
-  if (!timestamp) return "Waiting for refresh";
-  return `Updated ${new Date(timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-}
-
-function hasMarketOpenedToday() {
-  const parts = new Intl.DateTimeFormat("en-IN", {
-    timeZone: "Asia/Kolkata",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(new Date());
-  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 0);
-  const minute = Number(parts.find((part) => part.type === "minute")?.value ?? 0);
-  return hour * 60 + minute >= 9 * 60 + 15;
-}
 
 export default function HomeScreen() {
-  const [selectedSymbol, setSelectedSymbol] = useState("NIFTY 50");
-  const [activeTab, setActiveTab] = useState<TabKey>("overview");
+  const [selectedSymbol, setSelectedSymbol] = useState<MarketSymbol>("NIFTY 50");
+  const [activeSection, setActiveSection] = useState<SectionKey>("home");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [updatedAt, setUpdatedAt] = useState(Date.now());
-  const [marketOpen, setMarketOpen] = useState(hasMarketOpenedToday());
+  const [, setUpdatedAt] = useState(Date.now());
+  const [settings, setSettings] = useState<LocalSettings>(DEFAULT_SETTINGS);
+  const [enabledAlerts, setEnabledAlerts] = useState<AlertType[]>(["Breakout", "BUY signal"]);
 
-  useEffect(() => {
-    const interval = setInterval(() => setMarketOpen(hasMarketOpenedToday()), 30_000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const selectedMarket = useMemo(
-    () => MARKET_SNAPSHOTS.find((market) => market.symbol === selectedSymbol) ?? MARKET_SNAPSHOTS[0],
-    [selectedSymbol],
-  );
+  const snapshot = getMockMarketSnapshot(selectedSymbol);
 
   const onRefresh = () => {
     setRefreshing(true);
     setTimeout(() => {
       setUpdatedAt(Date.now());
       setRefreshing(false);
-    }, 650);
+    }, 550);
+  };
+
+  const toggleAlert = (alertType: AlertType) => {
+    setEnabledAlerts((current) => current.includes(alertType) ? current.filter((item) => item !== alertType) : [...current, alertType]);
   };
 
   return (
     <ScreenContainer edges={["top", "left", "right", "bottom"]} containerClassName="bg-background">
       <StatusBar style="light" />
       <FlatList
-        data={activeTab === "overview" ? [selectedMarket] : []}
-        keyExtractor={(item) => item.symbol}
+        data={[activeSection]}
+        keyExtractor={(item) => item}
         renderItem={() => (
-          <OverviewContent
-            market={selectedMarket}
-            pickerOpen={pickerOpen}
-            setPickerOpen={setPickerOpen}
-            updatedAt={updatedAt}
-            marketOpen={marketOpen}
-            onSelectMarket={(symbol) => {
-              setSelectedSymbol(symbol);
-              setPickerOpen(false);
-              setUpdatedAt(Date.now());
-            }}
-          />
-        )}
-        ListHeaderComponent={
-          <Header
-            activeTab={activeTab}
-            selectedMarket={selectedMarket}
-            pickerOpen={pickerOpen}
-            setPickerOpen={setPickerOpen}
-            onRefresh={onRefresh}
-            refreshing={refreshing}
-          />
-        }
-        ListEmptyComponent={
-          activeTab === "watchlist" ? (
-            <WatchlistContent
-              selectedSymbol={selectedSymbol}
-              onSelectMarket={(symbol) => {
+          <View style={styles.page}>
+            <Header
+              activeSection={activeSection}
+              snapshot={snapshot}
+              pickerOpen={pickerOpen}
+              setPickerOpen={setPickerOpen}
+              onRefresh={onRefresh}
+              refreshing={refreshing}
+              onSelectSymbol={(symbol) => {
                 setSelectedSymbol(symbol);
-                setActiveTab("overview");
+                setPickerOpen(false);
                 setUpdatedAt(Date.now());
               }}
             />
-          ) : (
-            <AlertsContent market={selectedMarket} />
-          )
-        }
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#32D6E8" />}
+            {activeSection === "home" ? <HomeContent snapshot={snapshot} onOpen={(section) => setActiveSection(section)} /> : null}
+            {activeSection === "chart" ? <ChartContent snapshot={snapshot} /> : null}
+            {activeSection === "options" ? <OptionsContent snapshot={snapshot} /> : null}
+            {activeSection === "signals" ? <SignalsContent snapshot={snapshot} /> : null}
+            {activeSection === "settings" ? <SettingsContent settings={settings} setSettings={setSettings} enabledAlerts={enabledAlerts} toggleAlert={toggleAlert} /> : null}
+            <View style={{ height: 108 }} />
+          </View>
+        )}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.cyan} />}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
       />
       <View style={styles.bottomBar}>
         {NAV_ITEMS.map((item) => {
-          const active = activeTab === item.key;
+          const active = activeSection === item.key;
           return (
             <Pressable
               key={item.key}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
-              onPress={() => setActiveTab(item.key)}
+              onPress={() => setActiveSection(item.key)}
               style={({ pressed }) => [styles.navItem, pressed && styles.pressed]}
             >
-              <MaterialIcons name={item.icon} size={21} color={active ? COLORS.cyan : COLORS.muted} />
+              <MaterialIcons name={item.icon} size={20} color={active ? COLORS.cyan : COLORS.muted} />
               <Text style={[styles.navLabel, active && styles.navLabelActive]}>{item.label}</Text>
               {active ? <View style={styles.navDot} /> : null}
             </Pressable>
@@ -203,29 +145,29 @@ export default function HomeScreen() {
 }
 
 function Header({
-  activeTab,
-  selectedMarket,
+  activeSection,
+  snapshot,
   pickerOpen,
   setPickerOpen,
   onRefresh,
   refreshing,
+  onSelectSymbol,
 }: {
-  activeTab: TabKey;
-  selectedMarket: MarketSnapshot;
+  activeSection: SectionKey;
+  snapshot: MarketSnapshot;
   pickerOpen: boolean;
   setPickerOpen: (open: boolean) => void;
   onRefresh: () => void;
   refreshing: boolean;
+  onSelectSymbol: (symbol: MarketSymbol) => void;
 }) {
   return (
     <View style={styles.header}>
       <View style={styles.brandRow}>
-        <View style={styles.brandMark}>
-          <MaterialIcons name="show-chart" size={19} color={COLORS.background} />
-        </View>
+        <View style={styles.brandMark}><MaterialIcons name="show-chart" size={19} color={COLORS.background} /></View>
         <View>
           <Text style={styles.eyebrow}>AI MARKET ANALYZER</Text>
-          <Text style={styles.headerSubtitle}>Offline signal desk · Indian indices</Text>
+          <Text style={styles.headerSubtitle}>Signal desk · Indian indices</Text>
         </View>
         <Pressable onPress={onRefresh} style={({ pressed }) => [styles.refreshButton, pressed && styles.pressed]}>
           <MaterialIcons name="refresh" size={20} color={refreshing ? COLORS.cyan : COLORS.muted} />
@@ -233,295 +175,330 @@ function Header({
       </View>
       <View style={styles.titleRow}>
         <View>
-          <Text style={styles.pageTitle}>{activeTab === "overview" ? "Market pulse" : activeTab === "watchlist" ? "Watchlist" : "Signal alerts"}</Text>
-          <Text style={styles.pageSubtitle}>{activeTab === "overview" ? "A quick read before your next move" : "Local snapshot · tap an item to explore"}</Text>
+          <Text style={styles.pageTitle}>{activeSection === "home" ? "Market pulse" : activeSection[0].toUpperCase() + activeSection.slice(1)}</Text>
+          <Text style={styles.pageSubtitle}>{activeSection === "home" ? "Multi-factor analysis before your next move" : "Professional terminal view · local controls"}</Text>
         </View>
-        <View style={styles.livePill}>
-          <View style={styles.liveDot} />
-          <Text style={styles.liveText}>LOCAL</Text>
-        </View>
+        <View style={styles.demoPill}><View style={styles.demoDot} /><Text style={styles.demoText}>{getMarketStatusLabel(snapshot)}</Text></View>
       </View>
-      {activeTab === "overview" ? (
-        <Pressable onPress={() => setPickerOpen(!pickerOpen)} style={({ pressed }) => [styles.selector, pressed && styles.pressed]}>
-          <View>
-            <Text style={styles.selectorLabel}>TRACKING</Text>
-            <Text style={styles.selectorValue}>{selectedMarket.symbol}</Text>
-          </View>
-          <MaterialIcons name={pickerOpen ? "keyboard-arrow-up" : "keyboard-arrow-down"} size={22} color={COLORS.cyan} />
-        </Pressable>
+      <Pressable onPress={() => setPickerOpen(!pickerOpen)} style={({ pressed }) => [styles.selector, pressed && styles.pressed]}>
+        <View><Text style={styles.selectorLabel}>TRACKING</Text><Text style={styles.selectorValue}>{snapshot.symbol}</Text></View>
+        <MaterialIcons name={pickerOpen ? "keyboard-arrow-up" : "keyboard-arrow-down"} size={22} color={COLORS.cyan} />
+      </Pressable>
+      {pickerOpen ? (
+        <View style={styles.pickerCard}>
+          {SYMBOLS.map((symbol) => {
+            const item = getMockMarketSnapshot(symbol);
+            return (
+              <Pressable key={symbol} onPress={() => onSelectSymbol(symbol)} style={({ pressed }) => [styles.pickerRow, pressed && styles.pressed]}>
+                <View><Text style={styles.pickerSymbol}>{symbol}</Text><Text style={styles.pickerName}>NSE index · mock provider ready</Text></View>
+                <Text style={styles.pickerPrice}>{formatIndianNumber(item.price)}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
       ) : null}
     </View>
   );
 }
 
-function OverviewContent({
-  market,
-  pickerOpen,
-  setPickerOpen,
-  onSelectMarket,
-  updatedAt,
-  marketOpen,
-}: {
-  market: MarketSnapshot;
-  pickerOpen: boolean;
-  setPickerOpen: (open: boolean) => void;
-  onSelectMarket: (symbol: string) => void;
-  updatedAt: number;
-  marketOpen: boolean;
-}) {
+function HomeContent({ snapshot, onOpen }: { snapshot: MarketSnapshot; onOpen: (section: SectionKey) => void }) {
+  const trendColor = getTrendColor(snapshot.trend);
+  const signal = snapshot.signal;
   return (
     <View>
-      {pickerOpen ? (
-        <View style={styles.pickerCard}>
-          {MARKET_SNAPSHOTS.map((item) => (
-            <Pressable key={item.symbol} onPress={() => onSelectMarket(item.symbol)} style={({ pressed }) => [styles.pickerRow, pressed && styles.pressed]}>
-              <View>
-                <Text style={styles.pickerSymbol}>{item.symbol}</Text>
-                <Text style={styles.pickerName}>{item.name}</Text>
-              </View>
-              <View style={styles.pickerPriceBlock}>
-                <Text style={styles.pickerPrice}>{item.price}</Text>
-                <Text style={[styles.pickerChange, item.direction === "BEARISH" && styles.bearishText]}>{item.changePercent}</Text>
-              </View>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
-
       <View style={styles.priceCard}>
         <View style={styles.priceTopRow}>
-          <View>
-            <Text style={styles.marketName}>{market.name}</Text>
-            <Text style={styles.marketSymbol}>{market.symbol}</Text>
-          </View>
-          <View style={[styles.directionPill, market.direction === "BEARISH" && styles.bearishPill]}>
-            <View style={[styles.directionDot, market.direction === "BEARISH" && styles.bearishDot]} />
-            <Text style={[styles.directionText, market.direction === "BEARISH" && styles.bearishText]}>{market.direction}</Text>
-          </View>
+          <View><Text style={styles.marketName}>National Stock Exchange</Text><Text style={styles.marketSymbol}>{snapshot.symbol}</Text></View>
+          <View style={[styles.directionPill, { borderColor: `${trendColor}66`, backgroundColor: `${trendColor}16` }]}><View style={[styles.directionDot, { backgroundColor: trendColor }]} /><Text style={[styles.directionText, { color: trendColor }]}>{snapshot.trend}</Text></View>
         </View>
         <View style={styles.priceRow}>
-          <Text style={styles.price}>{market.price}</Text>
-          <View style={styles.changeBlock}>
-            <Text style={[styles.change, market.direction === "BEARISH" && styles.bearishText]}>{market.change}</Text>
-            <Text style={[styles.changePercent, market.direction === "BEARISH" && styles.bearishText]}>{market.changePercent} today</Text>
-          </View>
+          <Text style={styles.price}>{formatIndianNumber(snapshot.price)}</Text>
+          <View style={styles.changeBlock}><Text style={[styles.change, snapshot.change < 0 && styles.redText]}>{snapshot.change >= 0 ? "+" : ""}{formatIndianNumber(snapshot.change)}</Text><Text style={[styles.changePercent, snapshot.change < 0 && styles.redText]}>{snapshot.changePercent >= 0 ? "+" : ""}{snapshot.changePercent.toFixed(2)}% today</Text></View>
         </View>
-        <View style={styles.sparkline}>
-          {[24, 34, 30, 43, 39, 52, 48, 60, 56, 70].map((height, index) => (
-            <View key={`${height}-${index}`} style={[styles.sparkBar, { height }, market.direction === "BEARISH" && styles.bearishBar, index === 9 && styles.lastSparkBar]} />
-          ))}
-        </View>
-        <Text style={styles.updatedText}>{formatUpdated(updatedAt)} · model snapshot</Text>
+        <View style={styles.statusRow}><View style={styles.openPill}><View style={styles.openDot} /><Text style={styles.openText}>{snapshot.marketStatus}</Text></View><Text style={styles.updatedText}>Updated {new Date(snapshot.timestamp).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })} · {snapshot.isDemo ? "DEMO DATA" : "LIVE"}</Text></View>
       </View>
 
+      <SectionTitle title="Technical levels" meta="NSE reference map" />
       <View style={styles.levelGrid}>
-        <LevelCard label="SUPPORT" levels={market.support} color={COLORS.cyan} icon="south-west" />
-        <LevelCard label="RESISTANCE" levels={market.resistance} color={COLORS.amber} icon="north-east" />
+        <LevelCard label="IMMEDIATE SUPPORT" value={snapshot.levels.immediateSupport} color={COLORS.cyan} />
+        <LevelCard label="STRONG SUPPORT" value={snapshot.levels.strongSupport} color={COLORS.blue} />
+        <LevelCard label="PIVOT" value={snapshot.levels.pivot} color={COLORS.amber} />
+        <LevelCard label="IMMEDIATE RESISTANCE" value={snapshot.levels.immediateResistance} color={COLORS.amber} />
+        <LevelCard label="STRONG RESISTANCE" value={snapshot.levels.strongResistance} color={COLORS.red} />
+        <LevelCard label="DAY RANGE" value={`${formatIndianNumber(snapshot.levels.dayLow, 0)}–${formatIndianNumber(snapshot.levels.dayHigh, 0)}`} color={COLORS.text} compact />
       </View>
 
       <View style={styles.signalCard}>
-        <View style={styles.signalHeader}>
-          <View style={styles.signalIcon}><MaterialIcons name="auto-graph" size={17} color={COLORS.background} /></View>
-          <View style={styles.signalHeaderCopy}>
-            <Text style={styles.signalEyebrow}>DAILY SIGNAL</Text>
-            <Text style={styles.signalCaption}>{marketOpen ? "Market open · local momentum snapshot" : "Unlocks after 09:15 IST market open"}</Text>
-          </View>
-          <View style={styles.confidencePill}><Text style={styles.confidenceText}>{market.confidence} confidence</Text></View>
-        </View>
-        <Text style={styles.signalTitle}>{marketOpen ? market.signal : "SIGNAL LOCKED PRE-OPEN"}</Text>
+        <View style={styles.signalHeader}><View style={styles.signalIcon}><MaterialIcons name="auto-graph" size={17} color={COLORS.background} /></View><View style={styles.signalHeaderCopy}><Text style={styles.signalEyebrow}>AI DAILY / INTRADAY SIGNAL</Text><Text style={styles.signalCaption}>12-factor weighted engine · no single-indicator trades</Text></View><View style={styles.confidencePill}><Text style={styles.confidenceText}>{signal.confidence}%</Text></View></View>
+        <Text style={styles.signalTitle}>{getSignalLabel(signal.signal)}</Text>
+        <Text style={styles.signalEntry}>{signal.signal === "WAIT" ? "WAIT · DATA VALIDATION REQUIRED" : `${signal.signal === "BUY_CALL" ? "BUY CALL ABOVE" : "BUY PUT BELOW"} ${formatIndianNumber(signal.entry, 0)}`}</Text>
         <View style={styles.signalDivider} />
-        <View style={styles.tradeGrid}>
-          <TradeStat label="STOP LOSS" value={marketOpen ? market.stopLoss : "—"} tone="red" />
-          <TradeStat label="TARGET 1" value={marketOpen ? market.targetOne : "—"} tone="cyan" />
-          <TradeStat label="TARGET 2" value={marketOpen ? market.targetTwo : "—"} tone="green" />
-        </View>
+        <View style={styles.tradeGrid}><TradeStat label="ENTRY" value={formatIndianNumber(signal.entry, 0)} tone="cyan" /><TradeStat label="STOP LOSS" value={formatIndianNumber(signal.stopLoss, 0)} tone="red" /><TradeStat label="TARGET 1" value={formatIndianNumber(signal.target1, 0)} tone="green" /><TradeStat label="R:R" value={`1:${signal.riskReward}`} tone="amber" /></View>
+        <View style={styles.reasonWrap}>{signal.reasons.slice(0, 4).map((reason) => <View key={reason} style={styles.reasonRow}><MaterialIcons name="check-circle" size={14} color={COLORS.green} /><Text style={styles.reasonText}>{reason}</Text></View>)}</View>
+        {!signal.validated ? <View style={styles.validationWarning}><MaterialIcons name="warning-amber" size={15} color={COLORS.amber} /><Text style={styles.validationText}>{signal.validationMessages.join(" · ")}</Text></View> : null}
       </View>
 
-      <View style={styles.sectionHeading}>
-        <Text style={styles.sectionTitle}>Market breadth</Text>
-        <Text style={styles.sectionMeta}>Advancers / decliners</Text>
-      </View>
-      <View style={styles.breadthCard}>
-        <View style={styles.breadthTrack}><View style={[styles.breadthFill, { width: market.direction === "BULLISH" ? "68%" : "42%" }]} /></View>
-        <View style={styles.breadthRow}>
-          <View><Text style={styles.breadthValue}>{market.breadth}</Text><Text style={styles.breadthLabel}>components moving</Text></View>
-          <Text style={styles.breadthStatus}>{market.direction === "BULLISH" ? "Buying pressure" : "Defensive tape"}</Text>
-        </View>
-      </View>
-      <View style={{ height: 104 }} />
+      <SectionTitle title="Market breadth" meta="Advancing / declining" />
+      <View style={styles.breadthCard}><View style={styles.breadthTrack}><View style={[styles.breadthFill, { width: `${Math.round((snapshot.breadth.advancing / Math.max(snapshot.breadth.advancing + snapshot.breadth.declining, 1)) * 100)}%` }]} /></View><View style={styles.breadthStats}><BreadthStat label="ADVANCING" value={snapshot.breadth.advancing} color={COLORS.green} /><BreadthStat label="DECLINING" value={snapshot.breadth.declining} color={COLORS.red} /><BreadthStat label="UNCHANGED" value={snapshot.breadth.unchanged} color={COLORS.muted} /><BreadthStat label="A/D RATIO" value={snapshot.breadth.advanceDeclineRatio.toFixed(2)} color={COLORS.cyan} /></View></View>
+
+      <View style={styles.quickRow}><QuickAction icon="show-chart" label="Open chart" onPress={() => onOpen("chart")} /><QuickAction icon="table-chart" label="Option chain" onPress={() => onOpen("options")} /><QuickAction icon="notifications-active" label="Signals" onPress={() => onOpen("signals")} /></View>
+      <SafetyNotice />
     </View>
   );
 }
 
-function LevelCard({ label, levels, color, icon }: { label: string; levels: string[]; color: string; icon: keyof typeof MaterialIcons.glyphMap }) {
+function ChartContent({ snapshot }: { snapshot: MarketSnapshot }) {
+  const [metric, setMetric] = useState<ChartMetric>("price");
+  const values = getChartSeries(snapshot, metric);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const range = Math.max(max - min, 1);
   return (
-    <View style={styles.levelCard}>
-      <View style={styles.levelHeader}><Text style={styles.levelLabel}>{label}</Text><MaterialIcons name={icon} size={17} color={color} /></View>
-      <Text style={[styles.levelValue, { color }]}>{levels[0]}</Text>
-      <Text style={styles.levelSecondary}>{levels[1]}</Text>
+    <View>
+      <View style={styles.chartHero}><View><Text style={styles.cardKicker}>INTERACTIVE MARKET CHART</Text><Text style={styles.chartValue}>{formatIndianNumber(snapshot.price)}</Text><Text style={styles.chartMeta}>NIFTY session · {snapshot.isDemo ? "DEMO DATA" : "LIVE"}</Text></View><View style={styles.chartTrend}><MaterialIcons name="trending-up" size={19} color={COLORS.green} /><Text style={styles.chartTrendText}>{snapshot.changePercent.toFixed(2)}%</Text></View></View>
+      <View style={styles.metricTabs}>{CHART_METRICS.map((item) => <Pressable key={item.key} onPress={() => setMetric(item.key)} style={({ pressed }) => [styles.metricTab, metric === item.key && styles.metricTabActive, pressed && styles.pressed]}><Text style={[styles.metricTabText, metric === item.key && styles.metricTabTextActive]}>{item.label}</Text></Pressable>)}</View>
+      <View style={styles.chartCard}><View style={styles.chartLabels}><Text style={styles.chartAxis}>{formatIndianNumber(max, metric === "price" ? 0 : 1)}</Text><Text style={styles.chartAxis}>{formatIndianNumber((max + min) / 2, metric === "price" ? 0 : 1)}</Text><Text style={styles.chartAxis}>{formatIndianNumber(min, metric === "price" ? 0 : 1)}</Text></View><View style={styles.chartBars}>{values.map((value, index) => <View key={`${value}-${index}`} style={styles.chartColumn}><View style={[styles.chartBar, { height: 30 + ((value - min) / range) * 120, backgroundColor: index === values.length - 1 ? COLORS.green : COLORS.cyan }]} /><Text style={styles.chartTime}>{snapshot.candles[index].label}</Text></View>)}</View></View>
+      <View style={styles.indicatorGrid}><IndicatorTile label="VWAP" value={formatIndianNumber(snapshot.indicators.vwap, 0)} positive={snapshot.price >= snapshot.indicators.vwap} /><IndicatorTile label="EMA 20" value={formatIndianNumber(snapshot.indicators.ema20, 0)} positive={snapshot.indicators.ema20 >= snapshot.indicators.ema50} /><IndicatorTile label="EMA 50" value={formatIndianNumber(snapshot.indicators.ema50, 0)} positive={snapshot.price >= snapshot.indicators.ema50} /><IndicatorTile label="RSI" value={snapshot.indicators.rsi.toFixed(0)} positive={snapshot.indicators.rsi >= 50} /><IndicatorTile label="MACD" value={snapshot.indicators.macd.toFixed(1)} positive={snapshot.indicators.macd >= 0} /><IndicatorTile label="VOLUME" value={`${snapshot.indicators.volume}%`} positive={snapshot.indicators.volume >= 65} /></View>
+      <InfoBanner icon="insights" text="Switch metrics to inspect the same structured session data used by the signal engine." />
+      <SafetyNotice />
     </View>
   );
 }
 
-function TradeStat({ label, value, tone }: { label: string; value: string; tone: "red" | "cyan" | "green" }) {
-  return <View style={styles.tradeStat}><Text style={styles.tradeLabel}>{label}</Text><Text style={[styles.tradeValue, tone === "red" ? styles.redText : tone === "green" ? styles.greenText : styles.cyanText]}>{value}</Text></View>;
-}
-
-function WatchlistContent({ selectedSymbol, onSelectMarket }: { selectedSymbol: string; onSelectMarket: (symbol: string) => void }) {
+function OptionsContent({ snapshot }: { snapshot: MarketSnapshot }) {
+  const highlights = getOptionHighlights(snapshot.optionChain);
   return (
-    <View style={styles.secondaryContent}>
-      <View style={styles.secondaryIntro}><Text style={styles.secondaryKicker}>SAVED INDICES</Text><Text style={styles.secondaryDescription}>Keep a short list of benchmarks close at hand.</Text></View>
-      <View style={styles.watchlistCard}>
-        {MARKET_SNAPSHOTS.map((market, index) => (
-          <Pressable key={market.symbol} onPress={() => onSelectMarket(market.symbol)} style={({ pressed }) => [styles.watchRow, pressed && styles.pressed, index < MARKET_SNAPSHOTS.length - 1 && styles.rowBorder]}>
-            <View style={styles.watchIcon}><MaterialIcons name={market.symbol === selectedSymbol ? "star" : "star-border"} size={19} color={market.symbol === selectedSymbol ? COLORS.amber : COLORS.muted} /></View>
-            <View style={styles.watchCopy}><Text style={styles.watchSymbol}>{market.symbol}</Text><Text style={styles.watchName}>{market.name}</Text></View>
-            <View style={styles.watchNumbers}><Text style={styles.watchPrice}>{market.price}</Text><Text style={[styles.watchChange, market.direction === "BEARISH" && styles.bearishText]}>{market.changePercent}</Text></View>
-            <MaterialIcons name="chevron-right" size={19} color={COLORS.muted} />
-          </Pressable>
-        ))}
-      </View>
-      <View style={styles.infoStrip}><MaterialIcons name="info-outline" size={17} color={COLORS.cyan} /><Text style={styles.infoText}>Prices shown are locally bundled snapshots for interface preview.</Text></View>
+    <View>
+      <View style={styles.optionsHeader}><View><Text style={styles.cardKicker}>OPTION CHAIN</Text><Text style={styles.optionsTitle}>{snapshot.symbol} · Weekly expiry</Text></View><View style={styles.expiryPill}><Text style={styles.expiryText}>DEMO</Text></View></View>
+      <View style={styles.highlightGrid}><HighlightTile label="CALL RESISTANCE" value={highlights.callResistance} color={COLORS.red} /><HighlightTile label="PUT SUPPORT" value={highlights.putSupport} color={COLORS.green} /><HighlightTile label="MAX PAIN" value={highlights.maxPain} color={COLORS.amber} /><HighlightTile label="HIGHEST OI" value={highlights.highestCallOi} color={COLORS.cyan} /></View>
+      <View style={styles.optionTable}><View style={styles.optionHeaderRow}><Text style={[styles.optionHeaderText, styles.ceColumn]}>CALLS</Text><Text style={styles.optionHeaderText}>STRIKE</Text><Text style={[styles.optionHeaderText, styles.peColumn]}>PUTS</Text></View><View style={styles.optionSubHeader}><Text style={styles.subHeaderText}>LTP · OI · ΔOI</Text><Text style={styles.subHeaderText}>CE / PE</Text><Text style={styles.subHeaderText}>LTP · OI · ΔOI</Text></View>{snapshot.optionChain.map((row) => { const atm = row.strike === snapshot.optionChain[3]?.strike; return <View key={row.strike} style={[styles.optionRow, atm && styles.atmRow]}><View style={styles.optionSide}><Text style={styles.optionNumber}>{row.ceLtp.toFixed(1)}</Text><Text style={styles.optionMuted}>{row.ceOi.toFixed(2)}L · <Text style={row.ceChangeOi >= 0 ? styles.greenText : styles.redText}>{row.ceChangeOi >= 0 ? "+" : ""}{row.ceChangeOi.toFixed(2)}</Text></Text></View><Text style={[styles.strikeText, atm && styles.atmText]}>{formatIndianNumber(row.strike, 0)}</Text><View style={[styles.optionSide, styles.optionSideRight]}><Text style={styles.optionNumber}>{row.peLtp.toFixed(1)}</Text><Text style={styles.optionMuted}>{row.peOi.toFixed(2)}L · <Text style={row.peChangeOi >= 0 ? styles.greenText : styles.redText}>{row.peChangeOi >= 0 ? "+" : ""}{row.peChangeOi.toFixed(2)}</Text></Text></View></View>; })}</View>
+      <View style={styles.optionFootnote}><MaterialIcons name="info-outline" size={16} color={COLORS.cyan} /><Text style={styles.infoText}>Rows show LTP, open interest, change in OI, and volume-backed demo values. Liquidity and expiry filters belong in the Dhan adapter.</Text></View>
+      <SafetyNotice />
     </View>
   );
 }
 
-function AlertsContent({ market }: { market: MarketSnapshot }) {
+function SignalsContent({ snapshot }: { snapshot: MarketSnapshot }) {
+  const signal = snapshot.signal;
   return (
-    <View style={styles.secondaryContent}>
-      <View style={styles.secondaryIntro}><Text style={styles.secondaryKicker}>SIGNAL MONITOR</Text><Text style={styles.secondaryDescription}>Thresholds worth watching across your market view.</Text></View>
-      <View style={styles.alertCard}>
-        <View style={styles.alertTop}><View style={styles.alertIcon}><MaterialIcons name="notifications-active" size={18} color={COLORS.background} /></View><View><Text style={styles.alertTitle}>{market.symbol} breakout alert</Text><Text style={styles.alertMeta}>Above {market.resistance[0]} · {market.confidence} model confidence</Text></View></View>
-        <View style={styles.alertRule}><View style={styles.alertLine} /><Text style={styles.alertRuleText}>{market.signal}</Text></View>
-        <Pressable onPress={() => undefined} style={({ pressed }) => [styles.alertButton, pressed && styles.pressed]}><Text style={styles.alertButtonText}>Review signal</Text><MaterialIcons name="arrow-forward" size={17} color={COLORS.background} /></Pressable>
-      </View>
-      <View style={styles.mutedAlert}><MaterialIcons name="notifications-none" size={18} color={COLORS.muted} /><View><Text style={styles.mutedAlertTitle}>No other alerts configured</Text><Text style={styles.mutedAlertText}>Add a threshold from a market detail view.</Text></View></View>
+    <View>
+      <View style={styles.signalOverview}><View><Text style={styles.cardKicker}>SIGNAL ENGINE</Text><Text style={styles.signalOverviewTitle}>Weighted confidence</Text></View><Text style={styles.scoreText}>{signal.confidence}<Text style={styles.scoreSuffix}>/100</Text></Text></View>
+      <View style={styles.scoreBar}><View style={[styles.scoreFill, { width: `${signal.confidence}%`, backgroundColor: getTrendColor(signal.trend) }]} /></View>
+      <View style={styles.bandRow}><Text style={styles.bandLabel}>{signal.band} band · {getSignalLabel(signal.signal)}</Text><Text style={styles.bandMeta}>{signal.validated ? "Validated" : "WAIT / DATA UNAVAILABLE"}</Text></View>
+      <View style={styles.factorCard}><SectionTitle title="Factor scorecard" meta="Weighted model inputs" />{Object.entries(signal.scoreBreakdown).map(([label, value]) => <View key={label} style={styles.factorRow}><Text style={styles.factorLabel}>{label}</Text><View style={styles.factorTrack}><View style={[styles.factorFill, { width: `${value}%`, backgroundColor: value >= 65 ? COLORS.green : value >= 50 ? COLORS.amber : COLORS.red }]} /></View><Text style={styles.factorValue}>{value}</Text></View>)}</View>
+      <View style={styles.reasonCard}><Text style={styles.cardKicker}>WHY THIS SIGNAL</Text>{signal.reasons.map((reason) => <View key={reason} style={styles.reasonRow}><MaterialIcons name="check-circle-outline" size={15} color={COLORS.green} /><Text style={styles.reasonText}>{reason}</Text></View>)}<Text style={styles.signalMethod}>The engine combines price action, support/resistance, VWAP, EMA 20/50, RSI, MACD, volume, OI, PCR, breadth, previous-day levels, and intraday trend. It never forces a trade below the configured confidence threshold.</Text></View>
+      <View style={styles.alertCard}><View style={styles.alertTitleRow}><MaterialIcons name="notifications-active" size={18} color={COLORS.amber} /><Text style={styles.alertTitle}>Alert coverage</Text></View><Text style={styles.alertDescription}>Configure local notifications for breakout, breakdown, BUY/SELL, stop loss, and target events from Settings.</Text></View>
+      <SafetyNotice />
     </View>
   );
 }
 
-const COLORS = {
-  background: "#0B1115",
-  surface: "#121C22",
-  surfaceRaised: "#17242B",
-  border: "#23333B",
-  cyan: "#32D6E8",
-  green: "#35D07F",
-  amber: "#F5B942",
-  red: "#FF6F78",
-  text: "#F4F8FA",
-  muted: "#8FA5AF",
-};
+function SettingsContent({ settings, setSettings, enabledAlerts, toggleAlert }: { settings: LocalSettings; setSettings: (settings: LocalSettings) => void; enabledAlerts: AlertType[]; toggleAlert: (alert: AlertType) => void }) {
+  return (
+    <View>
+      <View style={styles.settingsHero}><View style={styles.settingsIcon}><MaterialIcons name="tune" size={21} color={COLORS.background} /></View><View style={{ flex: 1 }}><Text style={styles.cardKicker}>RISK CONTROLS</Text><Text style={styles.settingsTitle}>Keep the engine accountable</Text></View></View>
+      <SettingCard title="Data provider" subtitle="Dhan credentials stay on the managed server. Never paste secrets into the app."><View style={styles.modeRow}><ModeButton label="MOCK / DEMO" active={settings.mode === "MOCK"} onPress={() => setSettings({ ...settings, mode: "MOCK" })} /><ModeButton label="LIVE / DHAN" active={settings.mode === "LIVE"} onPress={() => setSettings({ ...settings, mode: "LIVE" })} /></View><InfoBanner icon="lock-outline" text={settings.mode === "LIVE" ? "LIVE mode is prepared for server-side DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN configuration." : DEMO_DATA_NOTICE} /></SettingCard>
+      <SettingCard title="Risk per trade" subtitle="Used by the decision-support layer, not a trade executor."><Stepper value={`${settings.riskPerTrade}%`} onMinus={() => setSettings({ ...settings, riskPerTrade: Math.max(0.25, settings.riskPerTrade - 0.25) })} onPlus={() => setSettings({ ...settings, riskPerTrade: Math.min(5, settings.riskPerTrade + 0.25) })} /></SettingCard>
+      <SettingCard title="Maximum trades per day" subtitle="A guardrail for review discipline."><Stepper value={`${settings.maximumTradesPerDay}`} onMinus={() => setSettings({ ...settings, maximumTradesPerDay: Math.max(1, settings.maximumTradesPerDay - 1) })} onPlus={() => setSettings({ ...settings, maximumTradesPerDay: Math.min(10, settings.maximumTradesPerDay + 1) })} /></SettingCard>
+      <SettingCard title="Minimum confidence" subtitle="Signals below this score become WAIT."><Stepper value={`${settings.minimumConfidence}`} onMinus={() => setSettings({ ...settings, minimumConfidence: Math.max(50, settings.minimumConfidence - 5) })} onPlus={() => setSettings({ ...settings, minimumConfidence: Math.min(90, settings.minimumConfidence + 5) })} /></SettingCard>
+      <SettingCard title="Minimum risk / reward" subtitle="Validation gate before a BUY/SELL signal appears."><Stepper value={`1:${settings.minimumRiskReward.toFixed(1)}`} onMinus={() => setSettings({ ...settings, minimumRiskReward: Math.max(1, settings.minimumRiskReward - 0.1) })} onPlus={() => setSettings({ ...settings, minimumRiskReward: Math.min(4, settings.minimumRiskReward + 0.1) })} /></SettingCard>
+      <View style={styles.notificationCard}><View style={styles.notificationTop}><View><Text style={styles.cardTitle}>Notifications</Text><Text style={styles.cardSubtitle}>Local alert preferences</Text></View><Switch value={settings.notificationsEnabled} onValueChange={(value) => setSettings({ ...settings, notificationsEnabled: value })} trackColor={{ false: COLORS.border, true: "#1D6C67" }} thumbColor={settings.notificationsEnabled ? COLORS.cyan : COLORS.muted} /></View><View style={styles.alertGrid}>{ALERT_TYPES.map((alert) => <Pressable key={alert} onPress={() => toggleAlert(alert)} style={({ pressed }) => [styles.alertToggle, enabledAlerts.includes(alert) && styles.alertToggleActive, pressed && styles.pressed]}><MaterialIcons name={enabledAlerts.includes(alert) ? "check" : "add"} size={14} color={enabledAlerts.includes(alert) ? COLORS.background : COLORS.muted} /><Text style={[styles.alertToggleText, enabledAlerts.includes(alert) && styles.alertToggleTextActive]}>{alert}</Text></Pressable>)}</View></View>
+      <InfoBanner icon="schedule" text={INDIA_MARKET_STATUS_NOTE} />
+      <SafetyNotice />
+    </View>
+  );
+}
+
+function SectionTitle({ title, meta }: { title: string; meta: string }) { return <View style={styles.sectionHeading}><Text style={styles.sectionTitle}>{title}</Text><Text style={styles.sectionMeta}>{meta}</Text></View>; }
+function LevelCard({ label, value, color, compact = false }: { label: string; value: number | string; color: string; compact?: boolean }) { return <View style={styles.levelCard}><Text style={styles.levelLabel}>{label}</Text><Text style={[styles.levelValue, { color }, compact && styles.compactValue]}>{typeof value === "number" ? formatIndianNumber(value, 0) : value}</Text></View>; }
+function TradeStat({ label, value, tone }: { label: string; value: string; tone: "red" | "cyan" | "green" | "amber" }) { return <View style={styles.tradeStat}><Text style={styles.tradeLabel}>{label}</Text><Text style={[styles.tradeValue, tone === "red" ? styles.redText : tone === "green" ? styles.greenText : tone === "amber" ? styles.amberText : styles.cyanText]}>{value}</Text></View>; }
+function BreadthStat({ label, value, color }: { label: string; value: number | string; color: string }) { return <View><Text style={[styles.breadthValue, { color }]}>{value}</Text><Text style={styles.breadthLabel}>{label}</Text></View>; }
+function QuickAction({ icon, label, onPress }: { icon: keyof typeof MaterialIcons.glyphMap; label: string; onPress: () => void }) { return <Pressable onPress={onPress} style={({ pressed }) => [styles.quickAction, pressed && styles.pressed]}><MaterialIcons name={icon} size={18} color={COLORS.cyan} /><Text style={styles.quickLabel}>{label}</Text></Pressable>; }
+function IndicatorTile({ label, value, positive }: { label: string; value: string; positive: boolean }) { return <View style={styles.indicatorTile}><Text style={styles.indicatorLabel}>{label}</Text><Text style={[styles.indicatorValue, { color: positive ? COLORS.green : COLORS.red }]}>{value}</Text><View style={[styles.indicatorDot, { backgroundColor: positive ? COLORS.green : COLORS.red }]} /></View>; }
+function HighlightTile({ label, value, color }: { label: string; value: number; color: string }) { return <View style={styles.highlightTile}><Text style={styles.highlightLabel}>{label}</Text><Text style={[styles.highlightValue, { color }]}>{formatIndianNumber(value, 0)}</Text></View>; }
+function SettingCard({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) { return <View style={styles.settingCard}><Text style={styles.cardTitle}>{title}</Text><Text style={styles.cardSubtitle}>{subtitle}</Text>{children}</View>; }
+function Stepper({ value, onMinus, onPlus }: { value: string; onMinus: () => void; onPlus: () => void }) { return <View style={styles.stepper}><Pressable onPress={onMinus} style={({ pressed }) => [styles.stepButton, pressed && styles.pressed]}><MaterialIcons name="remove" size={18} color={COLORS.cyan} /></Pressable><Text style={styles.stepValue}>{value}</Text><Pressable onPress={onPlus} style={({ pressed }) => [styles.stepButton, pressed && styles.pressed]}><MaterialIcons name="add" size={18} color={COLORS.cyan} /></Pressable></View>; }
+function ModeButton({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) { return <Pressable onPress={onPress} style={({ pressed }) => [styles.modeButton, active && styles.modeButtonActive, pressed && styles.pressed]}><Text style={[styles.modeButtonText, active && styles.modeButtonTextActive]}>{label}</Text></Pressable>; }
+function InfoBanner({ icon, text }: { icon: keyof typeof MaterialIcons.glyphMap; text: string }) { return <View style={styles.infoBanner}><MaterialIcons name={icon} size={16} color={COLORS.cyan} /><Text style={styles.infoText}>{text}</Text></View>; }
+function SafetyNotice() { return <View style={styles.safetyNotice}><MaterialIcons name="gpp-maybe" size={16} color={COLORS.amber} /><Text style={styles.safetyText}>Trading involves risk. AI signals are informational and are not guaranteed.</Text></View>; }
 
 const styles = StyleSheet.create({
-  listContent: { paddingHorizontal: 18, paddingBottom: 20 },
-  header: { paddingTop: 8, paddingBottom: 18 },
+  listContent: { paddingHorizontal: 16, paddingBottom: 12 },
+  page: { width: "100%" },
+  header: { paddingTop: 8, paddingBottom: 17 },
   brandRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   brandMark: { width: 34, height: 34, borderRadius: 11, backgroundColor: COLORS.cyan, alignItems: "center", justifyContent: "center" },
   eyebrow: { color: COLORS.text, fontSize: 12, fontWeight: "800", letterSpacing: 1.2 },
   headerSubtitle: { color: COLORS.muted, fontSize: 11, marginTop: 2 },
   refreshButton: { marginLeft: "auto", width: 38, height: 38, borderRadius: 14, borderWidth: 1, borderColor: COLORS.border, alignItems: "center", justifyContent: "center" },
-  titleRow: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", marginTop: 26 },
+  titleRow: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", marginTop: 24 },
   pageTitle: { color: COLORS.text, fontSize: 28, fontWeight: "800", letterSpacing: -0.7 },
-  pageSubtitle: { color: COLORS.muted, fontSize: 13, marginTop: 5 },
-  livePill: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderColor: "#23513D", backgroundColor: "#10261E", paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999 },
-  liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.green },
-  liveText: { color: COLORS.green, fontSize: 10, fontWeight: "800", letterSpacing: 0.8 },
-  selector: { marginTop: 18, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 16, padding: 15, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  pageSubtitle: { color: COLORS.muted, fontSize: 12, marginTop: 5 },
+  demoPill: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderColor: "#6A5223", backgroundColor: "#2D2412", paddingHorizontal: 9, paddingVertical: 6, borderRadius: 999 },
+  demoDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.amber },
+  demoText: { color: COLORS.amber, fontSize: 9, fontWeight: "900", letterSpacing: 0.7 },
+  selector: { marginTop: 17, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 16, padding: 14, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   selectorLabel: { color: COLORS.muted, fontSize: 10, fontWeight: "800", letterSpacing: 1.1 },
   selectorValue: { color: COLORS.text, fontSize: 18, fontWeight: "800", marginTop: 3 },
-  pickerCard: { backgroundColor: COLORS.surfaceRaised, borderWidth: 1, borderColor: COLORS.border, borderRadius: 16, overflow: "hidden", marginBottom: 12 },
-  pickerRow: { paddingHorizontal: 15, paddingVertical: 13, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderBottomColor: COLORS.border, borderBottomWidth: 1 },
+  pickerCard: { backgroundColor: COLORS.surfaceRaised, borderWidth: 1, borderColor: COLORS.border, borderRadius: 16, overflow: "hidden", marginTop: 8 },
+  pickerRow: { paddingHorizontal: 14, paddingVertical: 13, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderBottomColor: COLORS.border, borderBottomWidth: 1 },
   pickerSymbol: { color: COLORS.text, fontSize: 14, fontWeight: "800" },
-  pickerName: { color: COLORS.muted, fontSize: 11, marginTop: 3 },
-  pickerPriceBlock: { alignItems: "flex-end" },
-  pickerPrice: { color: COLORS.text, fontSize: 13, fontWeight: "700" },
-  pickerChange: { color: COLORS.green, fontSize: 11, marginTop: 3, fontWeight: "700" },
-  priceCard: { backgroundColor: COLORS.surface, borderRadius: 22, borderWidth: 1, borderColor: COLORS.border, padding: 18, overflow: "hidden" },
+  pickerName: { color: COLORS.muted, fontSize: 10, marginTop: 3 },
+  pickerPrice: { color: COLORS.cyan, fontSize: 13, fontWeight: "800" },
+  priceCard: { backgroundColor: COLORS.surface, borderRadius: 22, borderWidth: 1, borderColor: COLORS.border, padding: 17 },
   priceTopRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
   marketName: { color: COLORS.muted, fontSize: 12 },
   marketSymbol: { color: COLORS.text, fontSize: 18, fontWeight: "800", marginTop: 3 },
-  directionPill: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#11281F", borderColor: "#245F43", borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 6 },
-  directionDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: COLORS.green },
-  directionText: { color: COLORS.green, fontSize: 10, fontWeight: "800", letterSpacing: 0.6 },
-  bearishPill: { backgroundColor: "#2C181D", borderColor: "#6B3038" },
-  bearishDot: { backgroundColor: COLORS.red },
-  bearishText: { color: COLORS.red },
-  priceRow: { flexDirection: "row", alignItems: "flex-end", marginTop: 20 },
-  price: { color: COLORS.text, fontSize: 37, fontWeight: "800", letterSpacing: -1.1 },
+  directionPill: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 6 },
+  directionDot: { width: 7, height: 7, borderRadius: 4 },
+  directionText: { fontSize: 10, fontWeight: "800", letterSpacing: 0.6 },
+  priceRow: { flexDirection: "row", alignItems: "flex-end", marginTop: 19 },
+  price: { color: COLORS.text, fontSize: 36, fontWeight: "800", letterSpacing: -1.1 },
   changeBlock: { marginLeft: 11, marginBottom: 5 },
   change: { color: COLORS.green, fontSize: 13, fontWeight: "800" },
   changePercent: { color: COLORS.green, fontSize: 11, marginTop: 2 },
-  sparkline: { height: 78, flexDirection: "row", alignItems: "flex-end", gap: 7, marginTop: 15, paddingTop: 10 },
-  sparkBar: { width: 7, backgroundColor: COLORS.cyan, borderRadius: 4, opacity: 0.85 },
-  lastSparkBar: { backgroundColor: COLORS.green, width: 9, opacity: 1 },
-  bearishBar: { backgroundColor: COLORS.red },
-  updatedText: { color: COLORS.muted, fontSize: 10, marginTop: 12 },
-  levelGrid: { flexDirection: "row", gap: 12, marginTop: 12 },
-  levelCard: { flex: 1, backgroundColor: COLORS.surface, borderRadius: 18, borderWidth: 1, borderColor: COLORS.border, padding: 15 },
-  levelHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  levelLabel: { color: COLORS.muted, fontSize: 10, fontWeight: "800", letterSpacing: 0.9 },
-  levelValue: { fontSize: 20, fontWeight: "800", marginTop: 13 },
-  levelSecondary: { color: COLORS.text, opacity: 0.65, fontSize: 14, fontWeight: "700", marginTop: 3 },
-  signalCard: { backgroundColor: COLORS.surfaceRaised, borderWidth: 1, borderColor: "#2A4B52", borderRadius: 22, padding: 17, marginTop: 12 },
+  statusRow: { flexDirection: "row", alignItems: "center", marginTop: 15 },
+  openPill: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#11281F", borderWidth: 1, borderColor: "#245F43", borderRadius: 999, paddingHorizontal: 8, paddingVertical: 5 },
+  openDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.green },
+  openText: { color: COLORS.green, fontSize: 10, fontWeight: "900" },
+  updatedText: { color: COLORS.muted, fontSize: 10, marginLeft: 9 },
+  sectionHeading: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 23, marginBottom: 10 },
+  sectionTitle: { color: COLORS.text, fontSize: 16, fontWeight: "800" },
+  sectionMeta: { color: COLORS.muted, fontSize: 10 },
+  levelGrid: { flexDirection: "row", flexWrap: "wrap", gap: 9 },
+  levelCard: { width: "31.8%", minHeight: 77, backgroundColor: COLORS.surface, borderRadius: 15, borderWidth: 1, borderColor: COLORS.border, padding: 11 },
+  levelLabel: { color: COLORS.muted, fontSize: 8, fontWeight: "900", letterSpacing: 0.5, lineHeight: 11 },
+  levelValue: { fontSize: 16, fontWeight: "800", marginTop: 10 },
+  compactValue: { fontSize: 13, marginTop: 12 },
+  signalCard: { backgroundColor: COLORS.surfaceRaised, borderWidth: 1, borderColor: "#2A4B52", borderRadius: 22, padding: 16, marginTop: 13 },
   signalHeader: { flexDirection: "row", alignItems: "center" },
   signalIcon: { width: 32, height: 32, borderRadius: 11, backgroundColor: COLORS.cyan, alignItems: "center", justifyContent: "center" },
-  signalHeaderCopy: { marginLeft: 10 },
-  signalEyebrow: { color: COLORS.cyan, fontSize: 11, fontWeight: "900", letterSpacing: 1.2 },
-  signalCaption: { color: COLORS.muted, fontSize: 10, marginTop: 2 },
-  confidencePill: { marginLeft: "auto", backgroundColor: "#163B35", borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5 },
-  confidenceText: { color: COLORS.green, fontSize: 10, fontWeight: "800" },
-  signalTitle: { color: COLORS.text, fontSize: 21, fontWeight: "800", marginTop: 19, letterSpacing: -0.25 },
-  signalDivider: { height: 1, backgroundColor: COLORS.border, marginTop: 17, marginBottom: 14 },
+  signalHeaderCopy: { marginLeft: 9, flex: 1 },
+  signalEyebrow: { color: COLORS.cyan, fontSize: 10, fontWeight: "900", letterSpacing: 1.0 },
+  signalCaption: { color: COLORS.muted, fontSize: 9, marginTop: 3 },
+  confidencePill: { backgroundColor: "#163B35", borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5 },
+  confidenceText: { color: COLORS.green, fontSize: 11, fontWeight: "900" },
+  signalTitle: { color: COLORS.text, fontSize: 24, fontWeight: "800", marginTop: 18 },
+  signalEntry: { color: COLORS.cyan, fontSize: 13, fontWeight: "800", marginTop: 5 },
+  signalDivider: { height: 1, backgroundColor: COLORS.border, marginTop: 16, marginBottom: 13 },
   tradeGrid: { flexDirection: "row", justifyContent: "space-between" },
   tradeStat: { flex: 1 },
-  tradeLabel: { color: COLORS.muted, fontSize: 9, fontWeight: "800", letterSpacing: 0.7 },
-  tradeValue: { fontSize: 16, fontWeight: "800", marginTop: 6 },
+  tradeLabel: { color: COLORS.muted, fontSize: 8, fontWeight: "800", letterSpacing: 0.6 },
+  tradeValue: { fontSize: 14, fontWeight: "800", marginTop: 6 },
   redText: { color: COLORS.red },
   cyanText: { color: COLORS.cyan },
   greenText: { color: COLORS.green },
-  sectionHeading: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 25, marginBottom: 10 },
-  sectionTitle: { color: COLORS.text, fontSize: 16, fontWeight: "800" },
-  sectionMeta: { color: COLORS.muted, fontSize: 11 },
-  breadthCard: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 18, padding: 16 },
+  amberText: { color: COLORS.amber },
+  reasonWrap: { marginTop: 15, gap: 7 },
+  reasonRow: { flexDirection: "row", alignItems: "center", gap: 7 },
+  reasonText: { color: COLORS.muted, fontSize: 11, flex: 1 },
+  validationWarning: { flexDirection: "row", gap: 7, alignItems: "center", backgroundColor: "#332813", borderRadius: 10, padding: 10, marginTop: 14 },
+  validationText: { flex: 1, color: COLORS.amber, fontSize: 10, lineHeight: 15 },
+  breadthCard: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 18, padding: 15 },
   breadthTrack: { height: 8, borderRadius: 4, backgroundColor: "#38262D", overflow: "hidden" },
   breadthFill: { height: "100%", backgroundColor: COLORS.green, borderRadius: 4 },
-  breadthRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end", marginTop: 13 },
-  breadthValue: { color: COLORS.text, fontSize: 18, fontWeight: "800" },
-  breadthLabel: { color: COLORS.muted, fontSize: 11, marginTop: 3 },
-  breadthStatus: { color: COLORS.green, fontSize: 11, fontWeight: "700" },
-  secondaryContent: { paddingTop: 14 },
-  secondaryIntro: { marginBottom: 17 },
-  secondaryKicker: { color: COLORS.cyan, fontSize: 11, fontWeight: "900", letterSpacing: 1.1 },
-  secondaryDescription: { color: COLORS.muted, fontSize: 14, lineHeight: 20, marginTop: 6 },
-  watchlistCard: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 20, overflow: "hidden" },
-  watchRow: { minHeight: 82, flexDirection: "row", alignItems: "center", paddingHorizontal: 15, gap: 11 },
-  rowBorder: { borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  watchIcon: { width: 33, height: 33, borderRadius: 12, backgroundColor: COLORS.surfaceRaised, alignItems: "center", justifyContent: "center" },
-  watchCopy: { flex: 1 },
-  watchSymbol: { color: COLORS.text, fontSize: 14, fontWeight: "800" },
-  watchName: { color: COLORS.muted, fontSize: 10, marginTop: 4 },
-  watchNumbers: { alignItems: "flex-end" },
-  watchPrice: { color: COLORS.text, fontSize: 13, fontWeight: "700" },
-  watchChange: { color: COLORS.green, fontSize: 11, marginTop: 4, fontWeight: "700" },
-  infoStrip: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 14, padding: 12, backgroundColor: "#10242A", borderRadius: 13 },
-  infoText: { flex: 1, color: COLORS.muted, fontSize: 11, lineHeight: 16 },
-  alertCard: { backgroundColor: COLORS.surfaceRaised, borderWidth: 1, borderColor: "#2A4B52", borderRadius: 20, padding: 16 },
-  alertTop: { flexDirection: "row", alignItems: "center", gap: 11 },
-  alertIcon: { width: 34, height: 34, borderRadius: 12, backgroundColor: COLORS.amber, alignItems: "center", justifyContent: "center" },
+  breadthStats: { flexDirection: "row", justifyContent: "space-between", marginTop: 14 },
+  breadthValue: { fontSize: 17, fontWeight: "800" },
+  breadthLabel: { color: COLORS.muted, fontSize: 8, marginTop: 4, fontWeight: "800" },
+  quickRow: { flexDirection: "row", gap: 8, marginTop: 14 },
+  quickAction: { flex: 1, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 13, paddingVertical: 12, alignItems: "center", gap: 6 },
+  quickLabel: { color: COLORS.text, fontSize: 10, fontWeight: "700" },
+  safetyNotice: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "#292212", borderWidth: 1, borderColor: "#55431B", borderRadius: 13, padding: 11, marginTop: 14 },
+  safetyText: { flex: 1, color: "#D9C38C", fontSize: 10, lineHeight: 15 },
+  chartHero: { backgroundColor: COLORS.surface, borderRadius: 20, borderWidth: 1, borderColor: COLORS.border, padding: 17, flexDirection: "row", justifyContent: "space-between" },
+  cardKicker: { color: COLORS.cyan, fontSize: 10, fontWeight: "900", letterSpacing: 1.0 },
+  chartValue: { color: COLORS.text, fontSize: 29, fontWeight: "800", marginTop: 10 },
+  chartMeta: { color: COLORS.muted, fontSize: 10, marginTop: 4 },
+  chartTrend: { alignItems: "flex-end", justifyContent: "center" },
+  chartTrendText: { color: COLORS.green, fontSize: 14, fontWeight: "800", marginTop: 4 },
+  metricTabs: { flexDirection: "row", flexWrap: "wrap", gap: 7, marginVertical: 13 },
+  metricTab: { borderRadius: 999, borderWidth: 1, borderColor: COLORS.border, paddingHorizontal: 11, paddingVertical: 7, backgroundColor: COLORS.surface },
+  metricTabActive: { borderColor: COLORS.cyan, backgroundColor: "#12363D" },
+  metricTabText: { color: COLORS.muted, fontSize: 10, fontWeight: "700" },
+  metricTabTextActive: { color: COLORS.cyan },
+  chartCard: { backgroundColor: COLORS.surface, borderRadius: 20, borderWidth: 1, borderColor: COLORS.border, padding: 14, flexDirection: "row", minHeight: 224 },
+  chartLabels: { justifyContent: "space-between", paddingVertical: 6, width: 37 },
+  chartAxis: { color: COLORS.muted, fontSize: 8 },
+  chartBars: { flex: 1, flexDirection: "row", alignItems: "flex-end", justifyContent: "space-around", gap: 3, borderLeftWidth: 1, borderBottomWidth: 1, borderColor: COLORS.border, paddingLeft: 7, paddingBottom: 6 },
+  chartColumn: { flex: 1, alignItems: "center", justifyContent: "flex-end", height: 196 },
+  chartBar: { width: "56%", minHeight: 8, borderRadius: 4 },
+  chartTime: { color: COLORS.muted, fontSize: 7, marginTop: 6, transform: [{ rotate: "-50deg" }] },
+  indicatorGrid: { flexDirection: "row", flexWrap: "wrap", gap: 9, marginTop: 13 },
+  indicatorTile: { width: "31.8%", backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 13, padding: 11 },
+  indicatorLabel: { color: COLORS.muted, fontSize: 9, fontWeight: "800" },
+  indicatorValue: { fontSize: 15, fontWeight: "800", marginTop: 7 },
+  indicatorDot: { width: 5, height: 5, borderRadius: 3, marginTop: 8 },
+  infoBanner: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "#10242A", borderRadius: 13, padding: 11, marginTop: 13 },
+  infoText: { flex: 1, color: COLORS.muted, fontSize: 10, lineHeight: 15 },
+  optionsHeader: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 18, padding: 16, flexDirection: "row", justifyContent: "space-between" },
+  optionsTitle: { color: COLORS.text, fontSize: 17, fontWeight: "800", marginTop: 7 },
+  expiryPill: { backgroundColor: "#332813", borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, height: 28 },
+  expiryText: { color: COLORS.amber, fontSize: 9, fontWeight: "900" },
+  highlightGrid: { flexDirection: "row", flexWrap: "wrap", gap: 9, marginTop: 12 },
+  highlightTile: { width: "48.4%", backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 14, padding: 12 },
+  highlightLabel: { color: COLORS.muted, fontSize: 8, fontWeight: "900" },
+  highlightValue: { fontSize: 16, fontWeight: "800", marginTop: 8 },
+  optionTable: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 18, overflow: "hidden", marginTop: 12 },
+  optionHeaderRow: { backgroundColor: COLORS.surfaceRaised, paddingHorizontal: 12, paddingVertical: 10, flexDirection: "row", justifyContent: "space-between" },
+  optionHeaderText: { color: COLORS.cyan, fontSize: 9, fontWeight: "900", width: "33%", textAlign: "center" },
+  ceColumn: { textAlign: "left" },
+  peColumn: { textAlign: "right" },
+  optionSubHeader: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderColor: COLORS.border },
+  subHeaderText: { color: COLORS.muted, fontSize: 7, width: "33%", textAlign: "center" },
+  optionRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 11, borderBottomWidth: 1, borderColor: COLORS.border },
+  atmRow: { backgroundColor: "#12343A" },
+  optionSide: { width: "33%" },
+  optionSideRight: { alignItems: "flex-end" },
+  optionNumber: { color: COLORS.text, fontSize: 12, fontWeight: "800" },
+  optionMuted: { color: COLORS.muted, fontSize: 8, marginTop: 4 },
+  strikeText: { color: COLORS.muted, fontSize: 11, fontWeight: "800", width: "24%", textAlign: "center" },
+  atmText: { color: COLORS.cyan },
+  optionFootnote: { flexDirection: "row", alignItems: "flex-start", gap: 8, backgroundColor: "#10242A", borderRadius: 13, padding: 11, marginTop: 13 },
+  signalOverview: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 19, padding: 16, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  signalOverviewTitle: { color: COLORS.text, fontSize: 18, fontWeight: "800", marginTop: 7 },
+  scoreText: { color: COLORS.green, fontSize: 30, fontWeight: "900" },
+  scoreSuffix: { color: COLORS.muted, fontSize: 12, fontWeight: "700" },
+  scoreBar: { height: 9, backgroundColor: COLORS.border, borderRadius: 5, marginTop: 12, overflow: "hidden" },
+  scoreFill: { height: "100%", borderRadius: 5 },
+  bandRow: { flexDirection: "row", justifyContent: "space-between", marginTop: 9 },
+  bandLabel: { color: COLORS.text, fontSize: 11, fontWeight: "800" },
+  bandMeta: { color: COLORS.green, fontSize: 10, fontWeight: "800" },
+  factorCard: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 18, padding: 14, marginTop: 13 },
+  factorRow: { flexDirection: "row", alignItems: "center", marginTop: 11 },
+  factorLabel: { color: COLORS.muted, fontSize: 10, width: 92 },
+  factorTrack: { flex: 1, height: 6, borderRadius: 3, backgroundColor: COLORS.border, overflow: "hidden" },
+  factorFill: { height: "100%", borderRadius: 3 },
+  factorValue: { color: COLORS.text, fontSize: 10, fontWeight: "800", width: 28, textAlign: "right" },
+  reasonCard: { backgroundColor: COLORS.surfaceRaised, borderWidth: 1, borderColor: "#2A4B52", borderRadius: 18, padding: 15, marginTop: 13 },
+  signalMethod: { color: COLORS.muted, fontSize: 10, lineHeight: 15, marginTop: 14 },
+  alertCard: { backgroundColor: "#2D2512", borderWidth: 1, borderColor: "#55431B", borderRadius: 16, padding: 14, marginTop: 13 },
+  alertTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   alertTitle: { color: COLORS.text, fontSize: 14, fontWeight: "800" },
-  alertMeta: { color: COLORS.muted, fontSize: 11, marginTop: 4 },
-  alertRule: { flexDirection: "row", alignItems: "center", marginTop: 18, gap: 8 },
-  alertLine: { width: 4, height: 31, borderRadius: 2, backgroundColor: COLORS.amber },
-  alertRuleText: { color: COLORS.amber, fontSize: 16, fontWeight: "800" },
-  alertButton: { marginTop: 18, backgroundColor: COLORS.cyan, borderRadius: 12, minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
-  alertButtonText: { color: COLORS.background, fontSize: 13, fontWeight: "800" },
-  mutedAlert: { flexDirection: "row", gap: 11, alignItems: "center", backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 16, padding: 15, marginTop: 12 },
-  mutedAlertTitle: { color: COLORS.text, fontSize: 13, fontWeight: "700" },
-  mutedAlertText: { color: COLORS.muted, fontSize: 11, marginTop: 3 },
-  bottomBar: { position: "absolute", left: 14, right: 14, bottom: 12, height: 72, borderRadius: 23, backgroundColor: "#142027", borderWidth: 1, borderColor: COLORS.border, flexDirection: "row", alignItems: "center", justifyContent: "space-around", paddingHorizontal: 6 },
-  navItem: { height: 60, minWidth: 82, alignItems: "center", justifyContent: "center", gap: 4, borderRadius: 16 },
-  navLabel: { color: COLORS.muted, fontSize: 10, fontWeight: "700" },
+  alertDescription: { color: "#D9C38C", fontSize: 10, lineHeight: 15, marginTop: 8 },
+  settingsHero: { backgroundColor: COLORS.surfaceRaised, borderWidth: 1, borderColor: COLORS.border, borderRadius: 18, padding: 15, flexDirection: "row", alignItems: "center", gap: 11 },
+  settingsIcon: { width: 38, height: 38, borderRadius: 13, backgroundColor: COLORS.cyan, alignItems: "center", justifyContent: "center" },
+  settingsTitle: { color: COLORS.text, fontSize: 17, fontWeight: "800", marginTop: 5 },
+  settingCard: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 17, padding: 14, marginTop: 11 },
+  cardTitle: { color: COLORS.text, fontSize: 14, fontWeight: "800" },
+  cardSubtitle: { color: COLORS.muted, fontSize: 10, lineHeight: 15, marginTop: 4 },
+  modeRow: { flexDirection: "row", gap: 8, marginTop: 13 },
+  modeButton: { flex: 1, borderWidth: 1, borderColor: COLORS.border, borderRadius: 11, paddingVertical: 11, alignItems: "center" },
+  modeButtonActive: { borderColor: COLORS.cyan, backgroundColor: "#12363D" },
+  modeButtonText: { color: COLORS.muted, fontSize: 10, fontWeight: "800" },
+  modeButtonTextActive: { color: COLORS.cyan },
+  stepper: { flexDirection: "row", alignItems: "center", alignSelf: "flex-end", gap: 13, marginTop: 11 },
+  stepButton: { width: 30, height: 30, borderRadius: 10, borderWidth: 1, borderColor: COLORS.border, alignItems: "center", justifyContent: "center" },
+  stepValue: { color: COLORS.cyan, fontSize: 16, fontWeight: "900", minWidth: 54, textAlign: "center" },
+  notificationCard: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 17, padding: 14, marginTop: 11 },
+  notificationTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  alertGrid: { flexDirection: "row", flexWrap: "wrap", gap: 7, marginTop: 13 },
+  alertToggle: { flexDirection: "row", alignItems: "center", gap: 5, borderWidth: 1, borderColor: COLORS.border, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 7 },
+  alertToggleActive: { backgroundColor: COLORS.cyan, borderColor: COLORS.cyan },
+  alertToggleText: { color: COLORS.muted, fontSize: 9, fontWeight: "700" },
+  alertToggleTextActive: { color: COLORS.background },
+  bottomBar: { position: "absolute", left: 10, right: 10, bottom: 10, height: 70, borderRadius: 22, backgroundColor: "#14232A", borderWidth: 1, borderColor: COLORS.border, flexDirection: "row", alignItems: "center", justifyContent: "space-around", paddingHorizontal: 3 },
+  navItem: { height: 58, minWidth: 57, alignItems: "center", justifyContent: "center", gap: 4, borderRadius: 15 },
+  navLabel: { color: COLORS.muted, fontSize: 9, fontWeight: "700" },
   navLabelActive: { color: COLORS.cyan },
   navDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: COLORS.cyan },
   pressed: { opacity: 0.72, transform: [{ scale: 0.98 }] },
