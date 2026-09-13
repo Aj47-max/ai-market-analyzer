@@ -4,6 +4,7 @@ import {
   getMockMarketSnapshot,
   symbolFromInput,
 } from "../shared/market";
+import { liveDhanMarketService } from "./live-dhan";
 
 export type ProviderMode = "MOCK" | "LIVE";
 
@@ -20,40 +21,17 @@ export type ProviderResponse<T> = {
   fetchedAt: number;
 };
 
-const DHAN_API_BASE = "https://api.dhan.co/v2";
-
 function getDhanConfig(): DhanProviderConfig {
   return {
     clientId: process.env.DHAN_CLIENT_ID,
     accessToken: process.env.DHAN_ACCESS_TOKEN,
-    baseUrl: process.env.DHAN_API_BASE_URL || DHAN_API_BASE,
+    baseUrl: process.env.DHAN_API_BASE_URL,
   };
 }
 
 export function resolveProviderMode(requested?: ProviderMode): ProviderMode {
-  if (requested === "MOCK") return "MOCK";
-  const config = getDhanConfig();
-  return requested === "LIVE" && config.clientId && config.accessToken ? "LIVE" : "MOCK";
-}
-
-function createDhanHeaders(config: DhanProviderConfig) {
-  if (!config.clientId || !config.accessToken) throw new Error("Dhan credentials are not configured on the server");
-  return {
-    "Content-Type": "application/json",
-    "access-token": config.accessToken,
-    "client-id": config.clientId,
-  };
-}
-
-async function dhanRequest<T>(path: string, body?: unknown): Promise<T> {
-  const config = getDhanConfig();
-  const response = await fetch(`${config.baseUrl}${path}`, {
-    method: body ? "POST" : "GET",
-    headers: createDhanHeaders(config),
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (!response.ok) throw new Error(`Dhan request failed with status ${response.status}`);
-  return (await response.json()) as T;
+  if (requested === "LIVE") return "LIVE";
+  return "MOCK";
 }
 
 export class MarketDataProvider {
@@ -66,36 +44,39 @@ export class MarketDataProvider {
     if (this.mode === "MOCK") {
       return { provider: "MOCK", demo: true, data: getMockMarketSnapshot(symbol), fetchedAt: Date.now() };
     }
-    // The adapter deliberately keeps instrument-token resolution server-side. The UI never receives credentials.
-    const data = await dhanRequest<MarketSnapshot>("/marketfeed/ltp", { symbol });
+    const data = await liveDhanMarketService.getSnapshot(symbol);
     return { provider: "DHAN", demo: false, data, fetchedAt: Date.now() };
   }
 
   async getHistoricalCandles(symbol: MarketSymbol) {
     if (this.mode === "MOCK") return { provider: "MOCK" as const, demo: true, data: getMockMarketSnapshot(symbol).candles, fetchedAt: Date.now() };
-    const data = await dhanRequest<unknown>("/charts/intraday", { symbol });
+    const data = await liveDhanMarketService.getCandles(symbol);
     return { provider: "DHAN" as const, demo: false, data, fetchedAt: Date.now() };
   }
 
   async getOptionChain(symbol: MarketSymbol) {
     if (this.mode === "MOCK") return { provider: "MOCK" as const, demo: true, data: getMockMarketSnapshot(symbol).optionChain, fetchedAt: Date.now() };
-    const data = await dhanRequest<unknown>("/optionchain", { symbol });
+    const data = await liveDhanMarketService.getOptionChain(symbol);
     return { provider: "DHAN" as const, demo: false, data, fetchedAt: Date.now() };
   }
 
   async getMarketDepth(symbol: MarketSymbol) {
     if (this.mode === "MOCK") return { provider: "MOCK" as const, demo: true, data: { bids: [], asks: [], symbol }, fetchedAt: Date.now() };
-    const data = await dhanRequest<unknown>("/marketfeed/quote", { symbol });
-    return { provider: "DHAN" as const, demo: false, data, fetchedAt: Date.now() };
+    throw new Error("Live market depth is not enabled yet; no fake depth is returned in LIVE mode.");
   }
 
   async getInstruments() {
     if (this.mode === "MOCK") return { provider: "MOCK" as const, demo: true, data: ["NIFTY 50", "BANK NIFTY"], fetchedAt: Date.now() };
-    const data = await dhanRequest<unknown>("/instrument", undefined);
+    const data = await liveDhanMarketService.getInstrumentMappings();
     return { provider: "DHAN" as const, demo: false, data, fetchedAt: Date.now() };
   }
 }
 
 export function providerForSymbol(symbol: string | undefined, mode?: ProviderMode) {
   return { provider: new MarketDataProvider(mode), symbol: symbolFromInput(symbol) };
+}
+
+export function hasDhanCredentials() {
+  const current = getDhanConfig();
+  return Boolean(current.clientId && current.accessToken);
 }

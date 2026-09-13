@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   FlatList,
   Pressable,
@@ -9,6 +9,7 @@ import {
   View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import { getApiBaseUrl } from "@/constants/oauth";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 
 import { ScreenContainer } from "@/components/screen-container";
@@ -19,7 +20,6 @@ import {
   INDIA_MARKET_STATUS_NOTE,
   formatIndianNumber,
   getChartSeries,
-  getMarketStatusLabel,
   getMockMarketSnapshot,
   getOptionHighlights,
   getSignalLabel,
@@ -71,16 +71,59 @@ export default function HomeScreen() {
   const [activeSection, setActiveSection] = useState<SectionKey>("home");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [, setUpdatedAt] = useState(Date.now());
+  const [refreshNonce, setRefreshNonce] = useState(0);
   const [settings, setSettings] = useState<LocalSettings>(DEFAULT_SETTINGS);
   const [enabledAlerts, setEnabledAlerts] = useState<AlertType[]>(["Breakout", "BUY signal"]);
+  const [liveSnapshot, setLiveSnapshot] = useState<MarketSnapshot | null>(null);
+  const [liveError, setLiveError] = useState<string | null>(null);
 
-  const snapshot = getMockMarketSnapshot(selectedSymbol);
+  useEffect(() => {
+    let active = true;
+    const loadLiveSnapshot = async () => {
+      if (settings.mode !== "LIVE") {
+        if (active) {
+          setLiveSnapshot(null);
+          setLiveError(null);
+        }
+        return;
+      }
+      try {
+        const response = await fetch(`${getApiBaseUrl()}/api/dhan/snapshot?symbol=${encodeURIComponent(selectedSymbol)}`);
+        const payload = await response.json() as { data?: MarketSnapshot; error?: string; code?: string };
+        if (!response.ok || !payload.data) {
+          if (payload.code === "DATA_API_SUBSCRIPTION_REQUIRED") throw new Error("Dhan Data API access is required for live quotes, candles, and option-chain data.");
+          throw new Error(payload.error || "Live Dhan data is unavailable");
+        }
+        if (active) {
+          setLiveSnapshot(payload.data);
+          setLiveError(null);
+        }
+      } catch (error) {
+        if (active) {
+          setLiveSnapshot(null);
+          setLiveError(error instanceof Error ? error.message : "Live Dhan data is unavailable");
+        }
+      }
+    };
+    loadLiveSnapshot();
+    const interval = settings.mode === "LIVE" ? setInterval(loadLiveSnapshot, 15_000) : undefined;
+    const EventSourceCtor = (globalThis as typeof globalThis & { EventSource?: new (url: string) => { addEventListener: (type: string, listener: () => void) => void; close: () => void } }).EventSource;
+    const stream = settings.mode === "LIVE" && EventSourceCtor ? new EventSourceCtor(`${getApiBaseUrl()}/api/dhan/stream?symbol=${encodeURIComponent(selectedSymbol)}`) : undefined;
+    stream?.addEventListener("message", loadLiveSnapshot);
+    return () => {
+      active = false;
+      if (interval) clearInterval(interval);
+      stream?.close();
+    };
+  }, [selectedSymbol, settings.mode, refreshNonce]);
+
+  const snapshot = settings.mode === "LIVE" ? liveSnapshot : getMockMarketSnapshot(selectedSymbol);
+  const displaySnapshot = snapshot || getMockMarketSnapshot(selectedSymbol);
 
   const onRefresh = () => {
     setRefreshing(true);
     setTimeout(() => {
-      setUpdatedAt(Date.now());
+      setRefreshNonce((value) => value + 1);
       setRefreshing(false);
     }, 550);
   };
@@ -99,7 +142,9 @@ export default function HomeScreen() {
           <View style={styles.page}>
             <Header
               activeSection={activeSection}
-              snapshot={snapshot}
+              snapshot={displaySnapshot}
+              dataMode={settings.mode}
+              dataError={liveError}
               pickerOpen={pickerOpen}
               setPickerOpen={setPickerOpen}
               onRefresh={onRefresh}
@@ -107,13 +152,13 @@ export default function HomeScreen() {
               onSelectSymbol={(symbol) => {
                 setSelectedSymbol(symbol);
                 setPickerOpen(false);
-                setUpdatedAt(Date.now());
               }}
             />
-            {activeSection === "home" ? <HomeContent snapshot={snapshot} onOpen={(section) => setActiveSection(section)} /> : null}
-            {activeSection === "chart" ? <ChartContent snapshot={snapshot} /> : null}
-            {activeSection === "options" ? <OptionsContent snapshot={snapshot} /> : null}
-            {activeSection === "signals" ? <SignalsContent snapshot={snapshot} /> : null}
+            {settings.mode === "LIVE" && !snapshot && activeSection !== "settings" ? <ConnectionErrorCard message={liveError || "Connecting to Dhan live data…"} onRetry={onRefresh} /> : null}
+            {snapshot && activeSection === "home" ? <HomeContent snapshot={snapshot} onOpen={(section) => setActiveSection(section)} /> : null}
+            {snapshot && activeSection === "chart" ? <ChartContent snapshot={snapshot} /> : null}
+            {snapshot && activeSection === "options" ? <OptionsContent snapshot={snapshot} /> : null}
+            {snapshot && activeSection === "signals" ? <SignalsContent snapshot={snapshot} /> : null}
             {activeSection === "settings" ? <SettingsContent settings={settings} setSettings={setSettings} enabledAlerts={enabledAlerts} toggleAlert={toggleAlert} /> : null}
             <View style={{ height: 108 }} />
           </View>
@@ -147,6 +192,8 @@ export default function HomeScreen() {
 function Header({
   activeSection,
   snapshot,
+  dataMode,
+  dataError,
   pickerOpen,
   setPickerOpen,
   onRefresh,
@@ -155,6 +202,8 @@ function Header({
 }: {
   activeSection: SectionKey;
   snapshot: MarketSnapshot;
+  dataMode: LocalSettings["mode"];
+  dataError: string | null;
   pickerOpen: boolean;
   setPickerOpen: (open: boolean) => void;
   onRefresh: () => void;
@@ -178,7 +227,7 @@ function Header({
           <Text style={styles.pageTitle}>{activeSection === "home" ? "Market pulse" : activeSection[0].toUpperCase() + activeSection.slice(1)}</Text>
           <Text style={styles.pageSubtitle}>{activeSection === "home" ? "Multi-factor analysis before your next move" : "Professional terminal view · local controls"}</Text>
         </View>
-        <View style={styles.demoPill}><View style={styles.demoDot} /><Text style={styles.demoText}>{getMarketStatusLabel(snapshot)}</Text></View>
+        <View style={[styles.demoPill, dataMode === "LIVE" && styles.livePill, dataError && styles.errorPill]}><View style={[styles.demoDot, dataMode === "LIVE" && styles.liveDot, dataError && styles.errorDot]} /><Text style={[styles.demoText, dataMode === "LIVE" && styles.liveText, dataError && styles.errorText]}>{dataError ? "DATA CONNECTION ERROR" : dataMode === "LIVE" ? "LIVE DATA" : "DEMO DATA"}</Text></View>
       </View>
       <Pressable onPress={() => setPickerOpen(!pickerOpen)} style={({ pressed }) => [styles.selector, pressed && styles.pressed]}>
         <View><Text style={styles.selectorLabel}>TRACKING</Text><Text style={styles.selectorValue}>{snapshot.symbol}</Text></View>
@@ -190,8 +239,8 @@ function Header({
             const item = getMockMarketSnapshot(symbol);
             return (
               <Pressable key={symbol} onPress={() => onSelectSymbol(symbol)} style={({ pressed }) => [styles.pickerRow, pressed && styles.pressed]}>
-                <View><Text style={styles.pickerSymbol}>{symbol}</Text><Text style={styles.pickerName}>NSE index · mock provider ready</Text></View>
-                <Text style={styles.pickerPrice}>{formatIndianNumber(item.price)}</Text>
+                <View><Text style={styles.pickerSymbol}>{symbol}</Text><Text style={styles.pickerName}>{dataMode === "LIVE" ? "NSE index · Dhan provider" : "NSE index · demo provider"}</Text></View>
+                {dataMode === "MOCK" ? <Text style={styles.pickerPrice}>{formatIndianNumber(item.price)}</Text> : null}
               </Pressable>
             );
           })}
@@ -199,6 +248,10 @@ function Header({
       ) : null}
     </View>
   );
+}
+
+function ConnectionErrorCard({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return <View style={styles.connectionErrorCard}><View style={styles.connectionErrorIcon}><MaterialIcons name="cloud-off" size={20} color={COLORS.background} /></View><View style={styles.connectionErrorCopy}><Text style={styles.cardKicker}>DATA CONNECTION ERROR</Text><Text style={styles.connectionErrorTitle}>Live Dhan data is unavailable</Text><Text style={styles.connectionErrorMessage}>{message}</Text><Text style={styles.connectionErrorNote}>Demo prices are intentionally hidden while LIVE / DHAN is selected.</Text></View><Pressable onPress={onRetry} style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}><Text style={styles.retryText}>Retry</Text></Pressable></View>;
 }
 
 function HomeContent({ snapshot, onOpen }: { snapshot: MarketSnapshot; onOpen: (section: SectionKey) => void }) {
@@ -269,10 +322,10 @@ function OptionsContent({ snapshot }: { snapshot: MarketSnapshot }) {
   const highlights = getOptionHighlights(snapshot.optionChain);
   return (
     <View>
-      <View style={styles.optionsHeader}><View><Text style={styles.cardKicker}>OPTION CHAIN</Text><Text style={styles.optionsTitle}>{snapshot.symbol} · Weekly expiry</Text></View><View style={styles.expiryPill}><Text style={styles.expiryText}>DEMO</Text></View></View>
+      <View style={styles.optionsHeader}><View><Text style={styles.cardKicker}>OPTION CHAIN</Text><Text style={styles.optionsTitle}>{snapshot.symbol} · Active expiry</Text></View><View style={styles.expiryPill}><Text style={styles.expiryText}>{snapshot.isDemo ? "DEMO" : "LIVE"}</Text></View></View>
       <View style={styles.highlightGrid}><HighlightTile label="CALL RESISTANCE" value={highlights.callResistance} color={COLORS.red} /><HighlightTile label="PUT SUPPORT" value={highlights.putSupport} color={COLORS.green} /><HighlightTile label="MAX PAIN" value={highlights.maxPain} color={COLORS.amber} /><HighlightTile label="HIGHEST OI" value={highlights.highestCallOi} color={COLORS.cyan} /></View>
       <View style={styles.optionTable}><View style={styles.optionHeaderRow}><Text style={[styles.optionHeaderText, styles.ceColumn]}>CALLS</Text><Text style={styles.optionHeaderText}>STRIKE</Text><Text style={[styles.optionHeaderText, styles.peColumn]}>PUTS</Text></View><View style={styles.optionSubHeader}><Text style={styles.subHeaderText}>LTP · OI · ΔOI</Text><Text style={styles.subHeaderText}>CE / PE</Text><Text style={styles.subHeaderText}>LTP · OI · ΔOI</Text></View>{snapshot.optionChain.map((row) => { const atm = row.strike === snapshot.optionChain[3]?.strike; return <View key={row.strike} style={[styles.optionRow, atm && styles.atmRow]}><View style={styles.optionSide}><Text style={styles.optionNumber}>{row.ceLtp.toFixed(1)}</Text><Text style={styles.optionMuted}>{row.ceOi.toFixed(2)}L · <Text style={row.ceChangeOi >= 0 ? styles.greenText : styles.redText}>{row.ceChangeOi >= 0 ? "+" : ""}{row.ceChangeOi.toFixed(2)}</Text></Text></View><Text style={[styles.strikeText, atm && styles.atmText]}>{formatIndianNumber(row.strike, 0)}</Text><View style={[styles.optionSide, styles.optionSideRight]}><Text style={styles.optionNumber}>{row.peLtp.toFixed(1)}</Text><Text style={styles.optionMuted}>{row.peOi.toFixed(2)}L · <Text style={row.peChangeOi >= 0 ? styles.greenText : styles.redText}>{row.peChangeOi >= 0 ? "+" : ""}{row.peChangeOi.toFixed(2)}</Text></Text></View></View>; })}</View>
-      <View style={styles.optionFootnote}><MaterialIcons name="info-outline" size={16} color={COLORS.cyan} /><Text style={styles.infoText}>Rows show LTP, open interest, change in OI, and volume-backed demo values. Liquidity and expiry filters belong in the Dhan adapter.</Text></View>
+      <View style={styles.optionFootnote}><MaterialIcons name="info-outline" size={16} color={COLORS.cyan} /><Text style={styles.infoText}>Rows show LTP, open interest, change in OI, and volume from the selected provider. LIVE mode uses the server-side Dhan option-chain response.</Text></View>
       <SafetyNotice />
     </View>
   );
@@ -337,6 +390,12 @@ const styles = StyleSheet.create({
   demoPill: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderColor: "#6A5223", backgroundColor: "#2D2412", paddingHorizontal: 9, paddingVertical: 6, borderRadius: 999 },
   demoDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.amber },
   demoText: { color: COLORS.amber, fontSize: 9, fontWeight: "900", letterSpacing: 0.7 },
+  livePill: { borderColor: "#245F43", backgroundColor: "#11281F" },
+  liveDot: { backgroundColor: COLORS.green },
+  liveText: { color: COLORS.green },
+  errorPill: { borderColor: "#71343A", backgroundColor: "#351A1E" },
+  errorDot: { backgroundColor: COLORS.red },
+  errorText: { color: COLORS.red },
   selector: { marginTop: 17, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 16, padding: 14, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   selectorLabel: { color: COLORS.muted, fontSize: 10, fontWeight: "800", letterSpacing: 1.1 },
   selectorValue: { color: COLORS.text, fontSize: 18, fontWeight: "800", marginTop: 3 },
@@ -345,6 +404,14 @@ const styles = StyleSheet.create({
   pickerSymbol: { color: COLORS.text, fontSize: 14, fontWeight: "800" },
   pickerName: { color: COLORS.muted, fontSize: 10, marginTop: 3 },
   pickerPrice: { color: COLORS.cyan, fontSize: 13, fontWeight: "800" },
+  connectionErrorCard: { backgroundColor: "#21191D", borderWidth: 1, borderColor: "#71343A", borderRadius: 20, padding: 16, flexDirection: "row", alignItems: "flex-start", gap: 11 },
+  connectionErrorIcon: { width: 34, height: 34, borderRadius: 11, backgroundColor: COLORS.red, alignItems: "center", justifyContent: "center" },
+  connectionErrorCopy: { flex: 1 },
+  connectionErrorTitle: { color: COLORS.text, fontSize: 15, fontWeight: "800", marginTop: 5 },
+  connectionErrorMessage: { color: "#F3B3B7", fontSize: 10, lineHeight: 15, marginTop: 6 },
+  connectionErrorNote: { color: COLORS.muted, fontSize: 9, lineHeight: 13, marginTop: 6 },
+  retryButton: { borderWidth: 1, borderColor: COLORS.red, borderRadius: 9, paddingHorizontal: 10, paddingVertical: 7 },
+  retryText: { color: COLORS.red, fontSize: 10, fontWeight: "800" },
   priceCard: { backgroundColor: COLORS.surface, borderRadius: 22, borderWidth: 1, borderColor: COLORS.border, padding: 17 },
   priceTopRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
   marketName: { color: COLORS.muted, fontSize: 12 },

@@ -40,7 +40,30 @@
 
 ## Deferred Follow-up
 
-- [ ] Supply and validate Dhan credentials when live market data is desired.
-- [ ] Complete Dhan instrument-token mapping and production response normalization.
-- [ ] Add production WebSocket streaming and server-side push notification delivery.
+- [x] Supply and validate Dhan credentials when live market data is desired (profile validation passes; Data API access still requires Dhan subscription).
+- [x] Complete Dhan instrument-token mapping and production response normalization in the server adapter.
+- [x] Add the Dhan WebSocket client, reconnect handling, normalized SSE bridge, and live polling hooks; push notifications remain deferred.
 - [ ] Add a market-holiday calendar for precise Indian trading-day gating.
+
+
+## Pasted Content 2 Implementation
+
+- [x] Inspect pasted_content_2.txt and identify new actionable requirements.
+- [x] Translate the new requirements into concrete changes for this independent copy.
+- [x] Implement the applicable updates without undoing the completed market-analyzer architecture.
+- [x] Run TypeScript, lint, tests, and preview validation for the updated copy.
+- [x] Review the final diff and prepare the updated copy for checkpoint delivery.
+
+
+## Live Dhan Scope
+
+- [x] Add server-only Dhan profile status probing with sanitized connection, client ID, token validity, data validity, and error fields.
+- [x] Replace guessed Dhan endpoints with verified v2 profile, option-chain, expiry-list, historical, intraday, instrument-master, and quote-feed paths.
+- [x] Add instrument-master caching and symbol/expiry/option contract resolution without hard-coded random security IDs.
+- [x] Add exact Dhan quote-packet binary parsing, reconnect handling, subscription management, normalized ticks, and backend streaming fan-out.
+- [x] Add live historical candle fetching, 3-minute aggregation from supported 1-minute history, indicator-service hooks, and live option-chain parsing/cache.
+- [x] Keep LIVE and DEMO modes strictly separated; surface connection errors instead of silently showing demo values in LIVE mode.
+- [x] Add automated tests for authentication, packet normalization, reconnect behavior, mapping, option-chain parsing, indicators, stale data, and mode separation.
+- [x] Do not add order placement or automated trading.
+
+- [x] Handle Dhan HTTP 451 Data API subscription errors as a distinct LIVE-mode status with clear setup guidance; do not downgrade to demo values.
