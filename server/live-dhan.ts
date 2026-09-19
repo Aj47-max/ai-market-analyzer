@@ -12,6 +12,7 @@ import {
   type OptionRow,
   type TechnicalLevels,
 } from "../shared/market";
+import { publishLiveSignalEvents } from "./signal-alerts";
 
 const DHAN_API_BASE = process.env.DHAN_API_BASE_URL || "https://api.dhan.co/v2";
 const DHAN_FEED_BASE = "wss://api-feed.dhan.co";
@@ -481,7 +482,9 @@ export class LiveDhanMarketService {
     const rawSignal = scoreSignal({ symbol, price, levels, indicators: liveIndicators, breadth, marketStatus: isMarketOpenInIndia() ? "OPEN" : "CLOSED", timestamp });
     const signal = withLiveValidation(rawSignal, false, parsedOptions.rows.length > 0);
     const previousClose = tick.close || candles.at(-2)?.close || price;
-    return { symbol, exchange: "NSE", price, change: price - previousClose, changePercent: previousClose ? (price - previousClose) / previousClose * 100 : 0, marketStatus: isMarketOpenInIndia() ? "OPEN" : "CLOSED", trend: signal.trend, timestamp, isDemo: false, levels, indicators: liveIndicators, breadth, candles: toCandlePoints(candles, liveIndicators), optionChain: parsedOptions.rows, signal };
+    const snapshot: MarketSnapshot = { symbol, exchange: "NSE", price, change: price - previousClose, changePercent: previousClose ? (price - previousClose) / previousClose * 100 : 0, marketStatus: isMarketOpenInIndia() ? "OPEN" : "CLOSED", trend: signal.trend, timestamp, isDemo: false, levels, indicators: liveIndicators, breadth, candles: toCandlePoints(candles, liveIndicators), optionChain: parsedOptions.rows, signal };
+    publishLiveSignalEvents(snapshot);
+    return snapshot;
   }
 
   async getOptionChain(symbol: MarketSymbol) {
