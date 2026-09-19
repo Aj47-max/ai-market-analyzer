@@ -52,6 +52,26 @@ export function detectLiveSignalEvents(previous: MarketSnapshot | undefined, cur
       data: { price: current.price, confidence: current.signal.confidence, action: current.signal.signal },
     });
   }
+  const isCall = current.signal.signal === "BUY_CALL" && previous.signal.signal === "BUY_CALL";
+  const isPut = current.signal.signal === "BUY_PUT" && previous.signal.signal === "BUY_PUT";
+  const crossedDown = (level: number) => previous.price > level && current.price <= level;
+  const crossedUp = (level: number) => previous.price < level && current.price >= level;
+  const crossedStop = isCall ? crossedDown(current.signal.stopLoss) : isPut ? crossedUp(current.signal.stopLoss) : false;
+  const crossedTarget1 = isCall ? crossedUp(current.signal.target1) : isPut ? crossedDown(current.signal.target1) : false;
+  const crossedTarget2 = isCall ? crossedUp(current.signal.target2) : isPut ? crossedDown(current.signal.target2) : false;
+  const addLevelEvent = (alertType: "Stop loss" | "Target 1" | "Target 2", level: number, label: string) => {
+    events.push({
+      alertType,
+      symbol: current.symbol,
+      title: `${current.symbol} ${label} reached`,
+      body: `${label} crossed at ${level.toFixed(2)}. Current price: ${current.price.toFixed(2)}.`,
+      timestamp: current.timestamp,
+      data: { price: current.price, level, action: current.signal.signal },
+    });
+  };
+  if (crossedStop) addLevelEvent("Stop loss", current.signal.stopLoss, "Stop loss");
+  if (crossedTarget1) addLevelEvent("Target 1", current.signal.target1, "Target 1");
+  if (crossedTarget2) addLevelEvent("Target 2", current.signal.target2, "Target 2");
   return events;
 }
 

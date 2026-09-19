@@ -76,5 +76,6 @@
 - [x] Add local notification permission/settings handling for breakout, breakdown, BUY/SELL, stop loss, and target alerts.
 - [x] Add server-side notification delivery scaffolding for live signal events after Dhan Data API access is enabled.
 - [x] Connect live Dhan snapshot transitions to deduplicated breakout, breakdown, BUY, and SELL subscriber notifications.
+- [x] Add direction-aware Stop loss, Target 1, and Target 2 transition notifications for CALL and PUT signals.
 - [x] Add deterministic tests for holiday gating, weekends, market hours, notification preferences, and no-live-data behavior.
 - [x] Validate the updated mobile flows, run all checks, and checkpoint the work.

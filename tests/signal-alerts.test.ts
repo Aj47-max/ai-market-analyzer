@@ -27,4 +27,20 @@ describe("live signal alert transitions", () => {
     expect(detectLiveSignalEvents(live, { ...live, isDemo: true })).toHaveLength(0);
     expect(detectLiveSignalEvents({ ...live, timestamp: live.timestamp - 86_400_000 }, live)).toHaveLength(0);
   });
+
+  it("emits CALL target and stop-loss alerts only after the matching level is crossed", () => {
+    const base = getMockMarketSnapshot("NIFTY 50");
+    const signal = { ...base.signal, signal: "BUY_CALL" as const, stopLoss: 100, target1: 200, target2: 300 };
+    const previous = { ...base, isDemo: false, marketStatus: "OPEN" as const, timestamp: Date.now(), price: 150, signal };
+    expect(detectLiveSignalEvents(previous, { ...previous, price: 210 }).map((event) => event.alertType)).toEqual(["Target 1"]);
+    expect(detectLiveSignalEvents(previous, { ...previous, price: 90 }).map((event) => event.alertType)).toEqual(["Stop loss"]);
+  });
+
+  it("reverses target direction for a PUT signal", () => {
+    const base = getMockMarketSnapshot("BANK NIFTY");
+    const signal = { ...base.signal, signal: "BUY_PUT" as const, stopLoss: 300, target1: 200, target2: 100 };
+    const previous = { ...base, isDemo: false, marketStatus: "OPEN" as const, timestamp: Date.now(), price: 250, signal };
+    expect(detectLiveSignalEvents(previous, { ...previous, price: 190 }).map((event) => event.alertType)).toEqual(["Target 1"]);
+    expect(detectLiveSignalEvents(previous, { ...previous, price: 310 }).map((event) => event.alertType)).toEqual(["Stop loss"]);
+  });
 });
