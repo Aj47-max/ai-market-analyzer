@@ -1,6 +1,7 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users } from "../drizzle/schema";
+import { InsertPushToken, InsertUser, pushTokens, users } from "../drizzle/schema";
+import { normalizeNotificationPreferences, type AlertType, type NotificationPreferences } from "../shared/market";
 import { ENV } from "./_core/env";
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -89,4 +90,40 @@ export async function getUserByOpenId(openId: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
-// TODO: add feature queries here as your schema grows.
+export async function upsertPushToken(input: {
+  userId: number;
+  token: string;
+  platform: "ios" | "android" | "web";
+  preferences?: Partial<NotificationPreferences> | null;
+}) {
+  const db = await getDb();
+  if (!db) return;
+  const alertTypes = JSON.stringify(normalizeNotificationPreferences(input.preferences));
+  const values: InsertPushToken = { userId: input.userId, token: input.token, platform: input.platform, alertTypes, enabled: 1, lastSeenAt: new Date() };
+  await db.insert(pushTokens).values(values).onDuplicateKeyUpdate({ set: { userId: input.userId, platform: input.platform, alertTypes, enabled: 1, lastSeenAt: new Date() } });
+}
+
+export async function setPushTokenPreferences(userId: number, token: string, preferences: Partial<NotificationPreferences>) {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(pushTokens).set({ alertTypes: JSON.stringify(normalizeNotificationPreferences(preferences)), enabled: 1, lastSeenAt: new Date() }).where(and(eq(pushTokens.userId, userId), eq(pushTokens.token, token)));
+}
+
+export async function disablePushToken(userId: number, token: string) {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(pushTokens).set({ enabled: 0, lastSeenAt: new Date() }).where(and(eq(pushTokens.userId, userId), eq(pushTokens.token, token)));
+}
+
+export async function getEnabledPushTokensForAlert(alertType: AlertType) {
+  const db = await getDb();
+  if (!db) return [];
+  const rows = await db.select().from(pushTokens).where(eq(pushTokens.enabled, 1));
+  return rows.filter((row) => {
+    try {
+      return normalizeNotificationPreferences(JSON.parse(row.alertTypes) as Partial<NotificationPreferences>)[alertType];
+    } catch {
+      return false;
+    }
+  });
+}

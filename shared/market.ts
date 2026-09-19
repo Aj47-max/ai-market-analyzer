@@ -345,6 +345,25 @@ export const SAFETY_COPY = "Trading involves risk. AI signals are informational 
 export const ALERT_TYPES = ["Breakout", "Breakdown", "BUY signal", "SELL signal", "Stop loss", "Target 1", "Target 2"] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
 
+export type NotificationPreferences = Record<AlertType, boolean>;
+
+export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
+  Breakout: true,
+  Breakdown: true,
+  "BUY signal": true,
+  "SELL signal": true,
+  "Stop loss": false,
+  "Target 1": false,
+  "Target 2": false,
+};
+
+export function normalizeNotificationPreferences(input?: Partial<NotificationPreferences> | null): NotificationPreferences {
+  return ALERT_TYPES.reduce((result, alertType) => {
+    result[alertType] = input?.[alertType] ?? DEFAULT_NOTIFICATION_PREFERENCES[alertType];
+    return result;
+  }, {} as NotificationPreferences);
+}
+
 export type LocalSettings = {
   mode: "MOCK" | "LIVE";
   riskPerTrade: number;
@@ -363,15 +382,62 @@ export const DEFAULT_SETTINGS: LocalSettings = {
   notificationsEnabled: true,
 };
 
-export const INDIA_MARKET_STATUS_NOTE = "NSE hours: 09:15–15:30 IST on trading days";
+export const INDIA_MARKET_STATUS_NOTE = "NSE hours: 09:15–15:30 IST on trading days; Muhurat sessions are separately configured";
 
-export function isMarketOpenInIndia(date = new Date()) {
-  const parts = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(date);
-  const weekday = parts.find((part) => part.type === "weekday")?.value ?? "Sun";
-  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 0);
-  const minute = Number(parts.find((part) => part.type === "minute")?.value ?? 0);
-  const total = hour * 60 + minute;
-  return !["Sat", "Sun"].includes(weekday) && total >= 555 && total <= 930;
+export type IndiaMarketHoliday = { date: string; name: string; segment: "NSE_EQUITY" };
+
+/** Versioned NSE equity holiday snapshot. Refresh this list when NSE publishes the next circular. */
+export const INDIA_MARKET_HOLIDAYS_2026: readonly IndiaMarketHoliday[] = [
+  { date: "2026-01-15", name: "Municipal Corporation Elections in Maharashtra", segment: "NSE_EQUITY" },
+  { date: "2026-01-26", name: "Republic Day", segment: "NSE_EQUITY" },
+  { date: "2026-03-03", name: "Holi", segment: "NSE_EQUITY" },
+  { date: "2026-03-26", name: "Shri Ram Navami", segment: "NSE_EQUITY" },
+  { date: "2026-03-31", name: "Shri Mahavir Jayanti", segment: "NSE_EQUITY" },
+  { date: "2026-04-03", name: "Good Friday", segment: "NSE_EQUITY" },
+  { date: "2026-04-14", name: "Dr. Baba Saheb Ambedkar Jayanti", segment: "NSE_EQUITY" },
+  { date: "2026-05-01", name: "Maharashtra Day", segment: "NSE_EQUITY" },
+  { date: "2026-05-28", name: "Bakri Eid", segment: "NSE_EQUITY" },
+  { date: "2026-06-26", name: "Muharram", segment: "NSE_EQUITY" },
+  { date: "2026-09-14", name: "Ganesh Chaturthi", segment: "NSE_EQUITY" },
+  { date: "2026-10-02", name: "Mahatma Gandhi Jayanti", segment: "NSE_EQUITY" },
+  { date: "2026-10-20", name: "Dussehra", segment: "NSE_EQUITY" },
+  { date: "2026-11-10", name: "Diwali-Balipratipada", segment: "NSE_EQUITY" },
+  { date: "2026-11-24", name: "Prakash Gurpurb Sri Guru Nanak Dev", segment: "NSE_EQUITY" },
+  { date: "2026-12-25", name: "Christmas", segment: "NSE_EQUITY" },
+] as const;
+
+export type MuhuratTradingSession = { date: string; startMinutes: number; endMinutes: number; name: string };
+
+/** NSE announces exact Muhurat timings separately; this entry is intentionally disabled until configured. */
+export const MUHURAT_TRADING_2026: MuhuratTradingSession = {
+  date: "2026-11-08",
+  startMinutes: 0,
+  endMinutes: 0,
+  name: "Diwali Laxmi Pujan (Muhurat Trading; timings pending NSE announcement)",
+};
+
+function indiaDateParts(date: Date) {
+  const parts = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(date);
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
+  return { dateKey: `${get("year")}-${get("month")}-${get("day")}`, weekday: get("weekday"), totalMinutes: Number(get("hour")) * 60 + Number(get("minute")) };
+}
+
+export function getIndiaMarketHoliday(date = new Date()) {
+  const { dateKey } = indiaDateParts(date);
+  return INDIA_MARKET_HOLIDAYS_2026.find((holiday) => holiday.date === dateKey);
+}
+
+export function isIndiaMarketHoliday(date = new Date()) {
+  return Boolean(getIndiaMarketHoliday(date));
+}
+
+export function isMarketOpenInIndia(date = new Date(), muhuratSession: MuhuratTradingSession | null = MUHURAT_TRADING_2026) {
+  const { dateKey, weekday, totalMinutes } = indiaDateParts(date);
+  if (muhuratSession && dateKey === muhuratSession.date && muhuratSession.endMinutes > muhuratSession.startMinutes) {
+    return totalMinutes >= muhuratSession.startMinutes && totalMinutes <= muhuratSession.endMinutes;
+  }
+  if (["Sat", "Sun"].includes(weekday) || isIndiaMarketHoliday(date)) return false;
+  return totalMinutes >= 555 && totalMinutes <= 930;
 }
 
 export type MarketProviderName = "MOCK" | "DHAN";

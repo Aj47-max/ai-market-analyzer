@@ -67,3 +67,13 @@
 - [x] Do not add order placement or automated trading.
 
 - [x] Handle Dhan HTTP 451 Data API subscription errors as a distinct LIVE-mode status with clear setup guidance; do not downgrade to demo values.
+
+
+## Calendar and Push Notifications
+
+- [x] Document the Dhan Data API access blocker and account-level enablement steps without attempting an unauthorized subscription purchase.
+- [x] Add a typed India market-holiday calendar with trading-day checks and holiday-aware 09:15 IST signal gating.
+- [x] Add local notification permission/settings handling for breakout, breakdown, BUY/SELL, stop loss, and target alerts.
+- [x] Add server-side notification delivery scaffolding for live signal events after Dhan Data API access is enabled.
+- [x] Add deterministic tests for holiday gating, weekends, market hours, notification preferences, and no-live-data behavior.
+- [x] Validate the updated mobile flows, run all checks, and checkpoint the work.

@@ -7,8 +7,10 @@ import {
   Switch,
   Text,
   View,
+  Platform,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import * as Notifications from "expo-notifications";
 import { getApiBaseUrl } from "@/constants/oauth";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 
@@ -24,11 +26,14 @@ import {
   getOptionHighlights,
   getSignalLabel,
   getTrendColor,
+  normalizeNotificationPreferences,
   type AlertType,
   type LocalSettings,
   type MarketSnapshot,
   type MarketSymbol,
 } from "@/shared/market";
+import { trpc } from "@/lib/trpc";
+import { useAuth } from "@/hooks/use-auth";
 
 type SectionKey = "home" | "chart" | "options" | "signals" | "settings";
 type ChartMetric = "price" | "volume" | "vwap" | "ema20" | "ema50" | "rsi" | "macd";
@@ -76,6 +81,12 @@ export default function HomeScreen() {
   const [enabledAlerts, setEnabledAlerts] = useState<AlertType[]>(["Breakout", "BUY signal"]);
   const [liveSnapshot, setLiveSnapshot] = useState<MarketSnapshot | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
+  const [notificationPermission, setNotificationPermission] = useState<"unknown" | "granted" | "denied" | "unsupported">("unknown");
+  const [pushToken, setPushToken] = useState<string | null>(null);
+  const { isAuthenticated } = useAuth({ autoFetch: true });
+  const registerToken = trpc.notifications.registerToken.useMutation();
+  const updateNotificationPreferences = trpc.notifications.updatePreferences.useMutation();
+  const disableToken = trpc.notifications.disableToken.useMutation();
 
   useEffect(() => {
     let active = true;
@@ -117,6 +128,14 @@ export default function HomeScreen() {
     };
   }, [selectedSymbol, settings.mode, refreshNonce]);
 
+  useEffect(() => {
+    if (Platform.OS === "web") {
+      setNotificationPermission("unsupported");
+      return;
+    }
+    Notifications.getPermissionsAsync().then((status) => setNotificationPermission(status.granted ? "granted" : "denied")).catch(() => setNotificationPermission("denied"));
+  }, []);
+
   const snapshot = settings.mode === "LIVE" ? liveSnapshot : getMockMarketSnapshot(selectedSymbol);
   const displaySnapshot = snapshot || getMockMarketSnapshot(selectedSymbol);
 
@@ -129,7 +148,33 @@ export default function HomeScreen() {
   };
 
   const toggleAlert = (alertType: AlertType) => {
-    setEnabledAlerts((current) => current.includes(alertType) ? current.filter((item) => item !== alertType) : [...current, alertType]);
+    setEnabledAlerts((current) => {
+      const next = current.includes(alertType) ? current.filter((item) => item !== alertType) : [...current, alertType];
+      if (pushToken && isAuthenticated) {
+        const preferences = normalizeNotificationPreferences(Object.fromEntries(ALERT_TYPES.map((type) => [type, next.includes(type)])));
+        updateNotificationPreferences.mutate({ token: pushToken, preferences });
+      }
+      return next;
+    });
+  };
+
+  const requestNotifications = async () => {
+    if (Platform.OS === "web") {
+      setNotificationPermission("unsupported");
+      return;
+    }
+    const status = await Notifications.requestPermissionsAsync();
+    setNotificationPermission(status.granted ? "granted" : "denied");
+    if (!status.granted || !isAuthenticated) return;
+    try {
+      if (Platform.OS === "android") await Notifications.setNotificationChannelAsync("market-signals", { name: "Market signals", importance: Notifications.AndroidImportance.DEFAULT });
+      const token = (await Notifications.getExpoPushTokenAsync()).data;
+      setPushToken(token);
+      const preferences = normalizeNotificationPreferences(Object.fromEntries(ALERT_TYPES.map((type) => [type, enabledAlerts.includes(type)])));
+      await registerToken.mutateAsync({ token, platform: Platform.OS === "ios" ? "ios" : "android", preferences });
+    } catch {
+      setNotificationPermission("denied");
+    }
   };
 
   return (
@@ -159,7 +204,7 @@ export default function HomeScreen() {
             {snapshot && activeSection === "chart" ? <ChartContent snapshot={snapshot} /> : null}
             {snapshot && activeSection === "options" ? <OptionsContent snapshot={snapshot} /> : null}
             {snapshot && activeSection === "signals" ? <SignalsContent snapshot={snapshot} /> : null}
-            {activeSection === "settings" ? <SettingsContent settings={settings} setSettings={setSettings} enabledAlerts={enabledAlerts} toggleAlert={toggleAlert} /> : null}
+            {activeSection === "settings" ? <SettingsContent settings={settings} setSettings={setSettings} enabledAlerts={enabledAlerts} toggleAlert={toggleAlert} notificationPermission={notificationPermission} onRequestNotifications={requestNotifications} onToggleNotifications={(value) => { setSettings({ ...settings, notificationsEnabled: value }); if (value) requestNotifications(); else if (pushToken && isAuthenticated) disableToken.mutate({ token: pushToken }); }} /> : null}
             <View style={{ height: 108 }} />
           </View>
         )}
@@ -346,7 +391,7 @@ function SignalsContent({ snapshot }: { snapshot: MarketSnapshot }) {
   );
 }
 
-function SettingsContent({ settings, setSettings, enabledAlerts, toggleAlert }: { settings: LocalSettings; setSettings: (settings: LocalSettings) => void; enabledAlerts: AlertType[]; toggleAlert: (alert: AlertType) => void }) {
+function SettingsContent({ settings, setSettings, enabledAlerts, toggleAlert, notificationPermission, onRequestNotifications, onToggleNotifications }: { settings: LocalSettings; setSettings: (settings: LocalSettings) => void; enabledAlerts: AlertType[]; toggleAlert: (alert: AlertType) => void; notificationPermission: "unknown" | "granted" | "denied" | "unsupported"; onRequestNotifications: () => void; onToggleNotifications: (value: boolean) => void }) {
   return (
     <View>
       <View style={styles.settingsHero}><View style={styles.settingsIcon}><MaterialIcons name="tune" size={21} color={COLORS.background} /></View><View style={{ flex: 1 }}><Text style={styles.cardKicker}>RISK CONTROLS</Text><Text style={styles.settingsTitle}>Keep the engine accountable</Text></View></View>
@@ -355,7 +400,7 @@ function SettingsContent({ settings, setSettings, enabledAlerts, toggleAlert }: 
       <SettingCard title="Maximum trades per day" subtitle="A guardrail for review discipline."><Stepper value={`${settings.maximumTradesPerDay}`} onMinus={() => setSettings({ ...settings, maximumTradesPerDay: Math.max(1, settings.maximumTradesPerDay - 1) })} onPlus={() => setSettings({ ...settings, maximumTradesPerDay: Math.min(10, settings.maximumTradesPerDay + 1) })} /></SettingCard>
       <SettingCard title="Minimum confidence" subtitle="Signals below this score become WAIT."><Stepper value={`${settings.minimumConfidence}`} onMinus={() => setSettings({ ...settings, minimumConfidence: Math.max(50, settings.minimumConfidence - 5) })} onPlus={() => setSettings({ ...settings, minimumConfidence: Math.min(90, settings.minimumConfidence + 5) })} /></SettingCard>
       <SettingCard title="Minimum risk / reward" subtitle="Validation gate before a BUY/SELL signal appears."><Stepper value={`1:${settings.minimumRiskReward.toFixed(1)}`} onMinus={() => setSettings({ ...settings, minimumRiskReward: Math.max(1, settings.minimumRiskReward - 0.1) })} onPlus={() => setSettings({ ...settings, minimumRiskReward: Math.min(4, settings.minimumRiskReward + 0.1) })} /></SettingCard>
-      <View style={styles.notificationCard}><View style={styles.notificationTop}><View><Text style={styles.cardTitle}>Notifications</Text><Text style={styles.cardSubtitle}>Local alert preferences</Text></View><Switch value={settings.notificationsEnabled} onValueChange={(value) => setSettings({ ...settings, notificationsEnabled: value })} trackColor={{ false: COLORS.border, true: "#1D6C67" }} thumbColor={settings.notificationsEnabled ? COLORS.cyan : COLORS.muted} /></View><View style={styles.alertGrid}>{ALERT_TYPES.map((alert) => <Pressable key={alert} onPress={() => toggleAlert(alert)} style={({ pressed }) => [styles.alertToggle, enabledAlerts.includes(alert) && styles.alertToggleActive, pressed && styles.pressed]}><MaterialIcons name={enabledAlerts.includes(alert) ? "check" : "add"} size={14} color={enabledAlerts.includes(alert) ? COLORS.background : COLORS.muted} /><Text style={[styles.alertToggleText, enabledAlerts.includes(alert) && styles.alertToggleTextActive]}>{alert}</Text></Pressable>)}</View></View>
+      <View style={styles.notificationCard}><View style={styles.notificationTop}><View><Text style={styles.cardTitle}>Notifications</Text><Text style={styles.cardSubtitle}>Local alert preferences</Text></View><Switch value={settings.notificationsEnabled} onValueChange={onToggleNotifications} trackColor={{ false: COLORS.border, true: "#1D6C67" }} thumbColor={settings.notificationsEnabled ? COLORS.cyan : COLORS.muted} /></View><Text style={styles.notificationStatus}>{notificationPermission === "granted" ? "Permission granted · device token ready for registration" : notificationPermission === "unsupported" ? "Web preview does not support native push registration" : notificationPermission === "denied" ? "Permission denied · enable notifications in device settings" : "Permission not requested"}</Text><View style={styles.alertGrid}>{ALERT_TYPES.map((alert) => <Pressable key={alert} onPress={() => toggleAlert(alert)} style={({ pressed }) => [styles.alertToggle, enabledAlerts.includes(alert) && styles.alertToggleActive, pressed && styles.pressed]}><MaterialIcons name={enabledAlerts.includes(alert) ? "check" : "add"} size={14} color={enabledAlerts.includes(alert) ? COLORS.background : COLORS.muted} /><Text style={[styles.alertToggleText, enabledAlerts.includes(alert) && styles.alertToggleTextActive]}>{alert}</Text></Pressable>)}</View><Pressable onPress={onRequestNotifications} style={({ pressed }) => [styles.permissionButton, pressed && styles.pressed]}><MaterialIcons name="notifications-active" size={15} color={COLORS.cyan} /><Text style={styles.permissionButtonText}>{notificationPermission === "granted" ? "Refresh device registration" : "Enable device notifications"}</Text></Pressable></View>
       <InfoBanner icon="schedule" text={INDIA_MARKET_STATUS_NOTE} />
       <SafetyNotice />
     </View>
@@ -558,11 +603,14 @@ const styles = StyleSheet.create({
   stepValue: { color: COLORS.cyan, fontSize: 16, fontWeight: "900", minWidth: 54, textAlign: "center" },
   notificationCard: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 17, padding: 14, marginTop: 11 },
   notificationTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  notificationStatus: { color: COLORS.muted, fontSize: 9, lineHeight: 14, marginTop: 10 },
   alertGrid: { flexDirection: "row", flexWrap: "wrap", gap: 7, marginTop: 13 },
   alertToggle: { flexDirection: "row", alignItems: "center", gap: 5, borderWidth: 1, borderColor: COLORS.border, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 7 },
   alertToggleActive: { backgroundColor: COLORS.cyan, borderColor: COLORS.cyan },
   alertToggleText: { color: COLORS.muted, fontSize: 9, fontWeight: "700" },
   alertToggleTextActive: { color: COLORS.background },
+  permissionButton: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, borderWidth: 1, borderColor: COLORS.cyan, borderRadius: 10, paddingVertical: 9, marginTop: 13 },
+  permissionButtonText: { color: COLORS.cyan, fontSize: 10, fontWeight: "800" },
   bottomBar: { position: "absolute", left: 10, right: 10, bottom: 10, height: 70, borderRadius: 22, backgroundColor: "#14232A", borderWidth: 1, borderColor: COLORS.border, flexDirection: "row", alignItems: "center", justifyContent: "space-around", paddingHorizontal: 3 },
   navItem: { height: 58, minWidth: 57, alignItems: "center", justifyContent: "center", gap: 4, borderRadius: 15 },
   navLabel: { color: COLORS.muted, fontSize: 9, fontWeight: "700" },
