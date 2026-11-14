@@ -78,5 +78,6 @@
 - [x] Connect live Dhan snapshot transitions to deduplicated breakout, breakdown, BUY, and SELL subscriber notifications.
 - [x] Add direction-aware Stop loss, Target 1, and Target 2 transition notifications for CALL and PUT signals.
 - [x] Store per-device notification delivery outcomes and expose recent history in Settings.
+- [x] Add Yahoo Finance delayed chart data for NIFTY 50 and BANK NIFTY as a separate non-Dhan provider mode.
 - [x] Add deterministic tests for holiday gating, weekends, market hours, notification preferences, and no-live-data behavior.
 - [x] Validate the updated mobile flows, run all checks, and checkpoint the work.

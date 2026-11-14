@@ -365,7 +365,7 @@ export function normalizeNotificationPreferences(input?: Partial<NotificationPre
 }
 
 export type LocalSettings = {
-  mode: "MOCK" | "LIVE";
+  mode: "MOCK" | "LIVE" | "YAHOO";
   riskPerTrade: number;
   maximumTradesPerDay: number;
   minimumConfidence: number;

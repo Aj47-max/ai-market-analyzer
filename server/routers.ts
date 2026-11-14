@@ -10,7 +10,7 @@ import { disablePushToken, setPushTokenPreferences, upsertPushToken } from "./db
 
 const marketInput = z.object({
   symbol: z.enum(["NIFTY 50", "BANK NIFTY"]).default("NIFTY 50"),
-  mode: z.enum(["MOCK", "LIVE"]).optional(),
+  mode: z.enum(["MOCK", "LIVE", "YAHOO"]).optional(),
 });
 
 const notificationPreferencesInput = z.object(Object.fromEntries(ALERT_TYPES.map((alertType) => [alertType, z.boolean().optional()])) as Record<(typeof ALERT_TYPES)[number], z.ZodOptional<z.ZodBoolean>>);
@@ -35,7 +35,7 @@ export const appRouter = router({
     candles: publicProcedure.input(marketInput).query(({ input }) => new MarketDataProvider(input.mode).getHistoricalCandles(input.symbol)),
     optionChain: publicProcedure.input(marketInput).query(({ input }) => new MarketDataProvider(input.mode).getOptionChain(input.symbol)),
     depth: publicProcedure.input(marketInput).query(({ input }) => new MarketDataProvider(input.mode).getMarketDepth(input.symbol)),
-    instruments: publicProcedure.input(z.object({ mode: z.enum(["MOCK", "LIVE"]).optional() }).optional()).query(({ input }) => new MarketDataProvider(input?.mode).getInstruments()),
+    instruments: publicProcedure.input(z.object({ mode: z.enum(["MOCK", "LIVE", "YAHOO"]).optional() }).optional()).query(({ input }) => new MarketDataProvider(input?.mode).getInstruments()),
     analyze: publicProcedure.input(z.object({ snapshot: z.object({
       symbol: z.enum(["NIFTY 50", "BANK NIFTY"]),
       price: z.number(),
