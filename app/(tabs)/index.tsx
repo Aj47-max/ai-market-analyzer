@@ -18,11 +18,9 @@ import { ScreenContainer } from "@/components/screen-container";
 import {
   ALERT_TYPES,
   DEFAULT_SETTINGS,
-  DEMO_DATA_NOTICE,
   INDIA_MARKET_STATUS_NOTE,
   formatIndianNumber,
   getChartSeries,
-  getMockMarketSnapshot,
   getOptionHighlights,
   getSignalLabel,
   getTrendColor,
@@ -91,13 +89,7 @@ export default function HomeScreen() {
   useEffect(() => {
     let active = true;
     const loadLiveSnapshot = async () => {
-      if (settings.mode === "MOCK") {
-        if (active) {
-          setLiveSnapshot(null);
-          setLiveError(null);
-        }
-        return;
-      }
+      if (settings.mode === "MOCK") return;
       try {
         const endpoint = settings.mode === "YAHOO" ? "/api/yahoo/snapshot" : "/api/dhan/snapshot";
         const response = await fetch(`${getApiBaseUrl()}${endpoint}?symbol=${encodeURIComponent(selectedSymbol)}`);
@@ -137,8 +129,8 @@ export default function HomeScreen() {
     Notifications.getPermissionsAsync().then((status) => setNotificationPermission(status.granted ? "granted" : "denied")).catch(() => setNotificationPermission("denied"));
   }, []);
 
-  const snapshot = settings.mode === "LIVE" ? liveSnapshot : getMockMarketSnapshot(selectedSymbol);
-  const displaySnapshot = snapshot || getMockMarketSnapshot(selectedSymbol);
+  const snapshot = liveSnapshot;
+  const displaySnapshot = snapshot || ({ symbol: selectedSymbol } as MarketSnapshot);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -202,8 +194,8 @@ export default function HomeScreen() {
             />
             {settings.mode !== "MOCK" && !snapshot && activeSection !== "settings" ? <ConnectionErrorCard message={liveError || `Connecting to ${settings.mode === "YAHOO" ? "Yahoo Finance" : "Dhan live data"}…`} onRetry={onRefresh} /> : null}
             {snapshot && activeSection === "home" ? <HomeContent snapshot={snapshot} dataMode={settings.mode} onOpen={(section) => setActiveSection(section)} /> : null}
-            {snapshot && activeSection === "chart" ? <ChartContent snapshot={snapshot} /> : null}
-            {snapshot && activeSection === "options" ? <OptionsContent snapshot={snapshot} /> : null}
+            {snapshot && activeSection === "chart" ? <ChartContent snapshot={snapshot} dataMode={settings.mode} /> : null}
+            {snapshot && activeSection === "options" ? <OptionsContent snapshot={snapshot} dataMode={settings.mode} /> : null}
             {snapshot && activeSection === "signals" ? <SignalsContent snapshot={snapshot} /> : null}
             {activeSection === "settings" ? <SettingsContent settings={settings} setSettings={setSettings} enabledAlerts={enabledAlerts} toggleAlert={toggleAlert} notificationPermission={notificationPermission} onRequestNotifications={requestNotifications} onToggleNotifications={(value) => { setSettings({ ...settings, notificationsEnabled: value }); if (value) requestNotifications(); else if (pushToken && isAuthenticated) disableToken.mutate({ token: pushToken }); }} /> : null}
             <View style={{ height: 108 }} />
@@ -273,7 +265,7 @@ function Header({
           <Text style={styles.pageTitle}>{activeSection === "home" ? "Market pulse" : activeSection[0].toUpperCase() + activeSection.slice(1)}</Text>
           <Text style={styles.pageSubtitle}>{activeSection === "home" ? "Multi-factor analysis before your next move" : "Professional terminal view · local controls"}</Text>
         </View>
-        <View style={[styles.demoPill, dataMode !== "MOCK" && styles.livePill, dataMode === "YAHOO" && styles.yahooPill, dataError && styles.errorPill]}><View style={[styles.demoDot, dataMode !== "MOCK" && styles.liveDot, dataMode === "YAHOO" && styles.yahooDot, dataError && styles.errorDot]} /><Text style={[styles.demoText, dataMode !== "MOCK" && styles.liveText, dataMode === "YAHOO" && styles.yahooText, dataError && styles.errorText]}>{dataError ? "DATA CONNECTION ERROR" : dataMode === "LIVE" ? "LIVE DHAN" : dataMode === "YAHOO" ? "YAHOO DELAYED" : "DEMO DATA"}</Text></View>
+        <View style={[styles.demoPill, dataMode !== "MOCK" && styles.livePill, dataMode === "YAHOO" && styles.yahooPill, dataError && styles.errorPill]}><View style={[styles.demoDot, dataMode !== "MOCK" && styles.liveDot, dataMode === "YAHOO" && styles.yahooDot, dataError && styles.errorDot]} /><Text style={[styles.demoText, dataMode !== "MOCK" && styles.liveText, dataMode === "YAHOO" && styles.yahooText, dataError && styles.errorText]}>{dataError ? "DATA CONNECTION ERROR" : dataMode === "LIVE" ? "LIVE DHAN" : "YAHOO DELAYED"}</Text></View>
       </View>
       <Pressable onPress={() => setPickerOpen(!pickerOpen)} style={({ pressed }) => [styles.selector, pressed && styles.pressed]}>
         <View><Text style={styles.selectorLabel}>TRACKING</Text><Text style={styles.selectorValue}>{snapshot.symbol}</Text></View>
@@ -282,13 +274,11 @@ function Header({
       {pickerOpen ? (
         <View style={styles.pickerCard}>
           {SYMBOLS.map((symbol) => {
-            const item = getMockMarketSnapshot(symbol);
-            return (
-              <Pressable key={symbol} onPress={() => onSelectSymbol(symbol)} style={({ pressed }) => [styles.pickerRow, pressed && styles.pressed]}>
-              <View><Text style={styles.pickerSymbol}>{symbol}</Text><Text style={styles.pickerName}>{dataMode === "LIVE" ? "NSE index · Dhan provider" : dataMode === "YAHOO" ? "NSE index · Yahoo delayed" : "NSE index · demo provider"}</Text></View>
-                {dataMode === "MOCK" ? <Text style={styles.pickerPrice}>{formatIndianNumber(item.price)}</Text> : null}
-              </Pressable>
-            );
+              return (
+                <Pressable key={symbol} onPress={() => onSelectSymbol(symbol)} style={({ pressed }) => [styles.pickerRow, pressed && styles.pressed]}>
+                  <View><Text style={styles.pickerSymbol}>{symbol}</Text><Text style={styles.pickerName}>{dataMode === "LIVE" ? "NSE index · Dhan provider" : "NSE index · Yahoo delayed"}</Text></View>
+                </Pressable>
+              );
           })}
         </View>
       ) : null}
@@ -314,7 +304,7 @@ function HomeContent({ snapshot, dataMode, onOpen }: { snapshot: MarketSnapshot;
           <Text style={styles.price}>{formatIndianNumber(snapshot.price)}</Text>
           <View style={styles.changeBlock}><Text style={[styles.change, snapshot.change < 0 && styles.redText]}>{snapshot.change >= 0 ? "+" : ""}{formatIndianNumber(snapshot.change)}</Text><Text style={[styles.changePercent, snapshot.change < 0 && styles.redText]}>{snapshot.changePercent >= 0 ? "+" : ""}{snapshot.changePercent.toFixed(2)}% today</Text></View>
         </View>
-        <View style={styles.statusRow}><View style={styles.openPill}><View style={styles.openDot} /><Text style={styles.openText}>{snapshot.marketStatus}</Text></View><Text style={styles.updatedText}>Updated {new Date(snapshot.timestamp).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })} · {snapshot.isDemo ? "DEMO DATA" : dataMode === "YAHOO" ? "YAHOO DELAYED" : "LIVE DHAN"}</Text></View>
+        <View style={styles.statusRow}><View style={styles.openPill}><View style={styles.openDot} /><Text style={styles.openText}>{snapshot.marketStatus}</Text></View><Text style={styles.updatedText}>Updated {new Date(snapshot.timestamp).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })} · {dataMode === "YAHOO" ? "YAHOO DELAYED" : "LIVE DHAN"}</Text></View>
       </View>
 
       <SectionTitle title="Technical levels" meta="NSE reference map" />
@@ -346,7 +336,7 @@ function HomeContent({ snapshot, dataMode, onOpen }: { snapshot: MarketSnapshot;
   );
 }
 
-function ChartContent({ snapshot }: { snapshot: MarketSnapshot }) {
+function ChartContent({ snapshot, dataMode }: { snapshot: MarketSnapshot; dataMode: LocalSettings["mode"] }) {
   const [metric, setMetric] = useState<ChartMetric>("price");
   const values = getChartSeries(snapshot, metric);
   const min = Math.min(...values);
@@ -354,7 +344,7 @@ function ChartContent({ snapshot }: { snapshot: MarketSnapshot }) {
   const range = Math.max(max - min, 1);
   return (
     <View>
-      <View style={styles.chartHero}><View><Text style={styles.cardKicker}>INTERACTIVE MARKET CHART</Text><Text style={styles.chartValue}>{formatIndianNumber(snapshot.price)}</Text><Text style={styles.chartMeta}>NIFTY session · {snapshot.isDemo ? "DEMO DATA" : "LIVE"}</Text></View><View style={styles.chartTrend}><MaterialIcons name="trending-up" size={19} color={COLORS.green} /><Text style={styles.chartTrendText}>{snapshot.changePercent.toFixed(2)}%</Text></View></View>
+      <View style={styles.chartHero}><View><Text style={styles.cardKicker}>INTERACTIVE MARKET CHART</Text><Text style={styles.chartValue}>{formatIndianNumber(snapshot.price)}</Text><Text style={styles.chartMeta}>NIFTY session · {dataMode === "YAHOO" ? "YAHOO DELAYED" : "LIVE DHAN"}</Text></View><View style={styles.chartTrend}><MaterialIcons name="trending-up" size={19} color={COLORS.green} /><Text style={styles.chartTrendText}>{snapshot.changePercent.toFixed(2)}%</Text></View></View>
       <View style={styles.metricTabs}>{CHART_METRICS.map((item) => <Pressable key={item.key} onPress={() => setMetric(item.key)} style={({ pressed }) => [styles.metricTab, metric === item.key && styles.metricTabActive, pressed && styles.pressed]}><Text style={[styles.metricTabText, metric === item.key && styles.metricTabTextActive]}>{item.label}</Text></Pressable>)}</View>
       <View style={styles.chartCard}><View style={styles.chartLabels}><Text style={styles.chartAxis}>{formatIndianNumber(max, metric === "price" ? 0 : 1)}</Text><Text style={styles.chartAxis}>{formatIndianNumber((max + min) / 2, metric === "price" ? 0 : 1)}</Text><Text style={styles.chartAxis}>{formatIndianNumber(min, metric === "price" ? 0 : 1)}</Text></View><View style={styles.chartBars}>{values.map((value, index) => <View key={`${value}-${index}`} style={styles.chartColumn}><View style={[styles.chartBar, { height: 30 + ((value - min) / range) * 120, backgroundColor: index === values.length - 1 ? COLORS.green : COLORS.cyan }]} /><Text style={styles.chartTime}>{snapshot.candles[index].label}</Text></View>)}</View></View>
       <View style={styles.indicatorGrid}><IndicatorTile label="VWAP" value={formatIndianNumber(snapshot.indicators.vwap, 0)} positive={snapshot.price >= snapshot.indicators.vwap} /><IndicatorTile label="EMA 20" value={formatIndianNumber(snapshot.indicators.ema20, 0)} positive={snapshot.indicators.ema20 >= snapshot.indicators.ema50} /><IndicatorTile label="EMA 50" value={formatIndianNumber(snapshot.indicators.ema50, 0)} positive={snapshot.price >= snapshot.indicators.ema50} /><IndicatorTile label="RSI" value={snapshot.indicators.rsi.toFixed(0)} positive={snapshot.indicators.rsi >= 50} /><IndicatorTile label="MACD" value={snapshot.indicators.macd.toFixed(1)} positive={snapshot.indicators.macd >= 0} /><IndicatorTile label="VOLUME" value={`${snapshot.indicators.volume}%`} positive={snapshot.indicators.volume >= 65} /></View>
@@ -364,11 +354,11 @@ function ChartContent({ snapshot }: { snapshot: MarketSnapshot }) {
   );
 }
 
-function OptionsContent({ snapshot }: { snapshot: MarketSnapshot }) {
+function OptionsContent({ snapshot, dataMode }: { snapshot: MarketSnapshot; dataMode: LocalSettings["mode"] }) {
   const highlights = getOptionHighlights(snapshot.optionChain);
   return (
     <View>
-      <View style={styles.optionsHeader}><View><Text style={styles.cardKicker}>OPTION CHAIN</Text><Text style={styles.optionsTitle}>{snapshot.symbol} · Active expiry</Text></View><View style={styles.expiryPill}><Text style={styles.expiryText}>{snapshot.isDemo ? "DEMO" : "LIVE"}</Text></View></View>
+      <View style={styles.optionsHeader}><View><Text style={styles.cardKicker}>OPTION CHAIN</Text><Text style={styles.optionsTitle}>{snapshot.symbol} · Active expiry</Text></View><View style={styles.expiryPill}><Text style={styles.expiryText}>{dataMode === "YAHOO" ? "UNAVAILABLE" : "LIVE"}</Text></View></View>
       <View style={styles.highlightGrid}><HighlightTile label="CALL RESISTANCE" value={highlights.callResistance} color={COLORS.red} /><HighlightTile label="PUT SUPPORT" value={highlights.putSupport} color={COLORS.green} /><HighlightTile label="MAX PAIN" value={highlights.maxPain} color={COLORS.amber} /><HighlightTile label="HIGHEST OI" value={highlights.highestCallOi} color={COLORS.cyan} /></View>
       <View style={styles.optionTable}><View style={styles.optionHeaderRow}><Text style={[styles.optionHeaderText, styles.ceColumn]}>CALLS</Text><Text style={styles.optionHeaderText}>STRIKE</Text><Text style={[styles.optionHeaderText, styles.peColumn]}>PUTS</Text></View><View style={styles.optionSubHeader}><Text style={styles.subHeaderText}>LTP · OI · ΔOI</Text><Text style={styles.subHeaderText}>CE / PE</Text><Text style={styles.subHeaderText}>LTP · OI · ΔOI</Text></View>{snapshot.optionChain.map((row) => { const atm = row.strike === snapshot.optionChain[3]?.strike; return <View key={row.strike} style={[styles.optionRow, atm && styles.atmRow]}><View style={styles.optionSide}><Text style={styles.optionNumber}>{row.ceLtp.toFixed(1)}</Text><Text style={styles.optionMuted}>{row.ceOi.toFixed(2)}L · <Text style={row.ceChangeOi >= 0 ? styles.greenText : styles.redText}>{row.ceChangeOi >= 0 ? "+" : ""}{row.ceChangeOi.toFixed(2)}</Text></Text></View><Text style={[styles.strikeText, atm && styles.atmText]}>{formatIndianNumber(row.strike, 0)}</Text><View style={[styles.optionSide, styles.optionSideRight]}><Text style={styles.optionNumber}>{row.peLtp.toFixed(1)}</Text><Text style={styles.optionMuted}>{row.peOi.toFixed(2)}L · <Text style={row.peChangeOi >= 0 ? styles.greenText : styles.redText}>{row.peChangeOi >= 0 ? "+" : ""}{row.peChangeOi.toFixed(2)}</Text></Text></View></View>; })}</View>
       <View style={styles.optionFootnote}><MaterialIcons name="info-outline" size={16} color={COLORS.cyan} /><Text style={styles.infoText}>Rows show LTP, open interest, change in OI, and volume from the selected provider. LIVE mode uses the server-side Dhan option-chain response.</Text></View>
@@ -396,7 +386,7 @@ function SettingsContent({ settings, setSettings, enabledAlerts, toggleAlert, no
   return (
     <View>
       <View style={styles.settingsHero}><View style={styles.settingsIcon}><MaterialIcons name="tune" size={21} color={COLORS.background} /></View><View style={{ flex: 1 }}><Text style={styles.cardKicker}>RISK CONTROLS</Text><Text style={styles.settingsTitle}>Keep the engine accountable</Text></View></View>
-      <SettingCard title="Data provider" subtitle="Yahoo is delayed/unofficial; Dhan credentials stay on the managed server. Never paste secrets into the app."><View style={styles.modeRow}><ModeButton label="MOCK / DEMO" active={settings.mode === "MOCK"} onPress={() => setSettings({ ...settings, mode: "MOCK" })} /><ModeButton label="YAHOO / DELAYED" active={settings.mode === "YAHOO"} onPress={() => setSettings({ ...settings, mode: "YAHOO" })} /><ModeButton label="LIVE / DHAN" active={settings.mode === "LIVE"} onPress={() => setSettings({ ...settings, mode: "LIVE" })} /></View><InfoBanner icon="lock-outline" text={settings.mode === "LIVE" ? "LIVE mode uses server-side DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN." : settings.mode === "YAHOO" ? "Yahoo Finance chart data is delayed and does not provide option-chain or breadth confirmation." : DEMO_DATA_NOTICE} /></SettingCard>
+      <SettingCard title="Data provider" subtitle="Yahoo Finance is the active market-data source. Dhan remains available separately when its Data API subscription is enabled."><View style={styles.modeRow}><ModeButton label="YAHOO / DELAYED" active={settings.mode === "YAHOO"} onPress={() => setSettings({ ...settings, mode: "YAHOO" })} /><ModeButton label="LIVE / DHAN" active={settings.mode === "LIVE"} onPress={() => setSettings({ ...settings, mode: "LIVE" })} /></View><InfoBanner icon="lock-outline" text={settings.mode === "LIVE" ? "LIVE mode uses server-side DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN." : "Yahoo Finance chart data is delayed and does not provide option-chain or breadth confirmation."} /></SettingCard>
       <SettingCard title="Risk per trade" subtitle="Used by the decision-support layer, not a trade executor."><Stepper value={`${settings.riskPerTrade}%`} onMinus={() => setSettings({ ...settings, riskPerTrade: Math.max(0.25, settings.riskPerTrade - 0.25) })} onPlus={() => setSettings({ ...settings, riskPerTrade: Math.min(5, settings.riskPerTrade + 0.25) })} /></SettingCard>
       <SettingCard title="Maximum trades per day" subtitle="A guardrail for review discipline."><Stepper value={`${settings.maximumTradesPerDay}`} onMinus={() => setSettings({ ...settings, maximumTradesPerDay: Math.max(1, settings.maximumTradesPerDay - 1) })} onPlus={() => setSettings({ ...settings, maximumTradesPerDay: Math.min(10, settings.maximumTradesPerDay + 1) })} /></SettingCard>
       <SettingCard title="Minimum confidence" subtitle="Signals below this score become WAIT."><Stepper value={`${settings.minimumConfidence}`} onMinus={() => setSettings({ ...settings, minimumConfidence: Math.max(50, settings.minimumConfidence - 5) })} onPlus={() => setSettings({ ...settings, minimumConfidence: Math.min(90, settings.minimumConfidence + 5) })} /></SettingCard>

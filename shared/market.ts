@@ -374,7 +374,7 @@ export type LocalSettings = {
 };
 
 export const DEFAULT_SETTINGS: LocalSettings = {
-  mode: "MOCK",
+  mode: "YAHOO",
   riskPerTrade: 1,
   maximumTradesPerDay: 3,
   minimumConfidence: 65,

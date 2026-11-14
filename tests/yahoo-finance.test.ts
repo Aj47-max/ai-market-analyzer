@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildLevels, normalizeCandles } from "../server/yahoo-finance";
 import { resolveProviderMode } from "../server/market-provider";
+import { DEFAULT_SETTINGS } from "../shared/market";
 
 describe("Yahoo Finance adapter", () => {
   it("normalizes valid chart arrays and drops incomplete candles", () => {
@@ -28,5 +29,9 @@ describe("Yahoo Finance adapter", () => {
     expect(resolveProviderMode("YAHOO")).toBe("YAHOO");
     expect(resolveProviderMode("LIVE")).toBe("LIVE");
     expect(resolveProviderMode("MOCK")).toBe("MOCK");
+  });
+
+  it("defaults the mobile app to Yahoo delayed data", () => {
+    expect(DEFAULT_SETTINGS.mode).toBe("YAHOO");
   });
 });
