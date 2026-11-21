@@ -32,6 +32,7 @@ import {
   type MarketSymbol,
 } from "@/shared/market";
 import { getFriendlyDataError } from "@/shared/market-errors";
+import { formatMarketTimestamp } from "@/shared/market-display";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
 
@@ -335,7 +336,7 @@ function HomeContent({ snapshot, dataMode, onOpen }: { snapshot: MarketSnapshot;
           <Text style={styles.price}>{formatIndianNumber(snapshot.price)}</Text>
           <View style={styles.changeBlock}><Text style={[styles.change, snapshot.change < 0 && styles.redText]}>{snapshot.change >= 0 ? "+" : ""}{formatIndianNumber(snapshot.change)}</Text><Text style={[styles.changePercent, snapshot.change < 0 && styles.redText]}>{snapshot.changePercent >= 0 ? "+" : ""}{snapshot.changePercent.toFixed(2)}% today</Text></View>
         </View>
-        <View style={styles.statusRow}><View style={styles.openPill}><View style={styles.openDot} /><Text style={styles.openText}>{snapshot.marketStatus}</Text></View><Text style={styles.updatedText}>Updated {new Date(snapshot.timestamp).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })} · {dataMode === "YAHOO" ? "YAHOO DELAYED" : "LIVE DHAN"}</Text></View>
+        <View style={styles.statusRow}><View style={styles.openPill}><View style={styles.openDot} /><Text style={styles.openText}>{snapshot.marketStatus}</Text></View><View style={styles.freshnessRow}><MaterialIcons name="schedule" size={12} color={COLORS.cyan} /><Text style={styles.updatedText}>Data as of {formatMarketTimestamp(snapshot.timestamp)}</Text></View></View>
       </View>
 
       <SectionTitle title="Technical levels" meta="NSE reference map" />
@@ -511,7 +512,8 @@ const styles = StyleSheet.create({
   openPill: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#11281F", borderWidth: 1, borderColor: "#245F43", borderRadius: 999, paddingHorizontal: 8, paddingVertical: 5 },
   openDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.green },
   openText: { color: COLORS.green, fontSize: 10, fontWeight: "900" },
-  updatedText: { color: COLORS.muted, fontSize: 10, marginLeft: 9 },
+  freshnessRow: { flexDirection: "row", alignItems: "center", gap: 4, marginLeft: 9, flexShrink: 1 },
+  updatedText: { color: COLORS.muted, fontSize: 10, flexShrink: 1 },
   sectionHeading: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 23, marginBottom: 10 },
   sectionTitle: { color: COLORS.text, fontSize: 16, fontWeight: "800" },
   sectionMeta: { color: COLORS.muted, fontSize: 10 },
