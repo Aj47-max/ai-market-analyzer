@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   FlatList,
+  Animated,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -30,6 +31,7 @@ import {
   type MarketSnapshot,
   type MarketSymbol,
 } from "@/shared/market";
+import { getFriendlyDataError } from "@/shared/market-errors";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
 
@@ -79,6 +81,8 @@ export default function HomeScreen() {
   const [enabledAlerts, setEnabledAlerts] = useState<AlertType[]>(["Breakout", "BUY signal"]);
   const [liveSnapshot, setLiveSnapshot] = useState<MarketSnapshot | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [lastAttemptAt, setLastAttemptAt] = useState<number | null>(null);
   const [notificationPermission, setNotificationPermission] = useState<"unknown" | "granted" | "denied" | "unsupported">("unknown");
   const [pushToken, setPushToken] = useState<string | null>(null);
   const { isAuthenticated } = useAuth({ autoFetch: true });
@@ -89,7 +93,15 @@ export default function HomeScreen() {
   useEffect(() => {
     let active = true;
     const loadLiveSnapshot = async () => {
-      if (settings.mode === "MOCK") return;
+      if (settings.mode === "MOCK") {
+        if (active) setIsLoading(false);
+        return;
+      }
+      if (active) {
+        setIsLoading(true);
+        setLiveError(null);
+        setLastAttemptAt(Date.now());
+      }
       try {
         const endpoint = settings.mode === "YAHOO" ? "/api/yahoo/snapshot" : "/api/dhan/snapshot";
         const response = await fetch(`${getApiBaseUrl()}${endpoint}?symbol=${encodeURIComponent(selectedSymbol)}`);
@@ -101,11 +113,13 @@ export default function HomeScreen() {
         if (active) {
           setLiveSnapshot(payload.data);
           setLiveError(null);
+          setIsLoading(false);
         }
       } catch (error) {
         if (active) {
           setLiveSnapshot(null);
-          setLiveError(error instanceof Error ? error.message : "Live Dhan data is unavailable");
+          setIsLoading(false);
+          setLiveError(getFriendlyDataError(error, settings.mode));
         }
       }
     };
@@ -192,7 +206,7 @@ export default function HomeScreen() {
                 setPickerOpen(false);
               }}
             />
-            {settings.mode !== "MOCK" && !snapshot && activeSection !== "settings" ? <ConnectionErrorCard message={liveError || `Connecting to ${settings.mode === "YAHOO" ? "Yahoo Finance" : "Dhan live data"}…`} onRetry={onRefresh} /> : null}
+            {settings.mode !== "MOCK" && !snapshot && activeSection !== "settings" ? isLoading ? <MarketLoadingState provider={settings.mode} lastAttemptAt={lastAttemptAt} /> : <ConnectionErrorCard message={liveError || "Market data is temporarily unavailable. Please try again."} provider={settings.mode} lastAttemptAt={lastAttemptAt} onRetry={onRefresh} /> : null}
             {snapshot && activeSection === "home" ? <HomeContent snapshot={snapshot} dataMode={settings.mode} onOpen={(section) => setActiveSection(section)} /> : null}
             {snapshot && activeSection === "chart" ? <ChartContent snapshot={snapshot} dataMode={settings.mode} /> : null}
             {snapshot && activeSection === "options" ? <OptionsContent snapshot={snapshot} dataMode={settings.mode} /> : null}
@@ -286,8 +300,25 @@ function Header({
   );
 }
 
-function ConnectionErrorCard({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return <View style={styles.connectionErrorCard}><View style={styles.connectionErrorIcon}><MaterialIcons name="cloud-off" size={20} color={COLORS.background} /></View><View style={styles.connectionErrorCopy}><Text style={styles.cardKicker}>DATA CONNECTION ERROR</Text><Text style={styles.connectionErrorTitle}>Selected market data is unavailable</Text><Text style={styles.connectionErrorMessage}>{message}</Text><Text style={styles.connectionErrorNote}>Demo prices are intentionally hidden while an external provider is selected.</Text></View><Pressable onPress={onRetry} style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}><Text style={styles.retryText}>Retry</Text></Pressable></View>;
+function formatAttemptTime(timestamp: number | null) {
+  return timestamp ? `Last attempt ${new Date(timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Preparing first attempt";
+}
+
+function MarketLoadingState({ provider, lastAttemptAt }: { provider: LocalSettings["mode"]; lastAttemptAt: number | null }) {
+  const opacity = useRef(new Animated.Value(0.45)).current;
+  useEffect(() => {
+    const animation = Animated.loop(Animated.sequence([
+      Animated.timing(opacity, { toValue: 0.9, duration: 850, useNativeDriver: true }),
+      Animated.timing(opacity, { toValue: 0.45, duration: 850, useNativeDriver: true }),
+    ]));
+    animation.start();
+    return () => animation.stop();
+  }, [opacity]);
+  return <Animated.View style={[styles.loadingWrap, { opacity }]} accessibilityLabel={`Loading ${provider === "YAHOO" ? "Yahoo Finance" : "Dhan"} market data`}><View style={styles.loadingCard}><View style={styles.loadingLineWide} /><View style={styles.loadingLineShort} /><View style={styles.loadingPrice} /><View style={styles.loadingLineMedium} /></View><View style={styles.loadingSection}><View style={styles.loadingLineSection} /><View style={styles.loadingGrid}>{[1, 2, 3, 4, 5, 6].map((item) => <View key={item} style={styles.loadingTile} />)}</View></View><Text style={styles.loadingText}>Fetching {provider === "YAHOO" ? "Yahoo Finance delayed" : "Dhan live"} market data…</Text><Text style={styles.loadingAttempt}>{formatAttemptTime(lastAttemptAt)}</Text></Animated.View>;
+}
+
+function ConnectionErrorCard({ message, provider, lastAttemptAt, onRetry }: { message: string; provider: LocalSettings["mode"]; lastAttemptAt: number | null; onRetry: () => void }) {
+  return <View style={styles.connectionErrorCard}><View style={styles.connectionErrorIcon}><MaterialIcons name="cloud-off" size={20} color={COLORS.background} /></View><View style={styles.connectionErrorCopy}><Text style={styles.cardKicker}>DATA CONNECTION ERROR</Text><Text style={styles.connectionErrorTitle}>{provider === "YAHOO" ? "Yahoo Finance is unavailable" : "Dhan live data is unavailable"}</Text><Text style={styles.connectionErrorMessage}>{message}</Text><Text style={styles.connectionErrorNote}>No placeholder prices are shown. Your selected provider is still active.</Text><Text style={styles.connectionErrorAttempt}>{formatAttemptTime(lastAttemptAt)}</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Retry market data" onPress={onRetry} style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}><Text style={styles.retryText}>Retry</Text></Pressable></View>;
 }
 
 function HomeContent({ snapshot, dataMode, onOpen }: { snapshot: MarketSnapshot; dataMode: LocalSettings["mode"]; onOpen: (section: SectionKey) => void }) {
@@ -451,6 +482,19 @@ const styles = StyleSheet.create({
   connectionErrorNote: { color: COLORS.muted, fontSize: 9, lineHeight: 13, marginTop: 6 },
   retryButton: { borderWidth: 1, borderColor: COLORS.red, borderRadius: 9, paddingHorizontal: 10, paddingVertical: 7 },
   retryText: { color: COLORS.red, fontSize: 10, fontWeight: "800" },
+  loadingWrap: { gap: 14 },
+  loadingCard: { backgroundColor: COLORS.surface, borderRadius: 22, borderWidth: 1, borderColor: COLORS.border, padding: 17, minHeight: 172 },
+  loadingLineWide: { width: "42%", height: 10, borderRadius: 5, backgroundColor: COLORS.surfaceRaised },
+  loadingLineShort: { width: "26%", height: 8, borderRadius: 4, backgroundColor: COLORS.surfaceRaised, marginTop: 12 },
+  loadingPrice: { width: "54%", height: 35, borderRadius: 8, backgroundColor: COLORS.surfaceRaised, marginTop: 21 },
+  loadingLineMedium: { width: "35%", height: 8, borderRadius: 4, backgroundColor: COLORS.surfaceRaised, marginTop: 16 },
+  loadingSection: { gap: 12 },
+  loadingLineSection: { width: "32%", height: 14, borderRadius: 7, backgroundColor: COLORS.surfaceRaised },
+  loadingGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  loadingTile: { width: "31%", minWidth: 90, height: 68, borderRadius: 14, backgroundColor: COLORS.surface },
+  loadingText: { color: COLORS.muted, fontSize: 11, textAlign: "center", marginTop: 2 },
+  loadingAttempt: { color: COLORS.muted, fontSize: 9, textAlign: "center", marginTop: -8 },
+  connectionErrorAttempt: { color: COLORS.muted, fontSize: 9, marginTop: 5 },
   priceCard: { backgroundColor: COLORS.surface, borderRadius: 22, borderWidth: 1, borderColor: COLORS.border, padding: 17 },
   priceTopRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
   marketName: { color: COLORS.muted, fontSize: 12 },
